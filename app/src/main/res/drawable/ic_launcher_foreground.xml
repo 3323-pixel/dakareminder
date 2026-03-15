@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 绿色背景圆角矩形 -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M16,0 L92,0 A16,16 0 0,1 108,16 L108,92 A16,16 0 0,1 92,108 L16,108 A16,16 0 0,1 0,92 L0,16 A16,16 0 0,1 16,0 Z"/>
+
+    <!-- 简化的猫咪脸 -->
+    <!-- 头部（白色圆形） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M29,60 Q54,35 79,60 Q54,85 29,60 Z"/>
+
+    <!-- 左耳（绿色三角形） -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M30,40 L35,25 L45,40 Z"/>
+
+    <!-- 右耳（绿色三角形） -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M78,40 L73,25 L63,40 Z"/>
+
+    <!-- 左眼（黑色圆点） -->
+    <circle
+        android:fillColor="#333333"
+        android:pathData="M41,55 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 Z"/>
+
+    <!-- 右眼（黑色圆点） -->
+    <circle
+        android:fillColor="#333333"
+        android:pathData="M59,55 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 Z"/>
+
+    <!-- 鼻子（粉色椭圆） -->
+    <path
+        android:fillColor="#FFB6C1"
+        android:pathData="M50,68 a4,3 0 1,0 8,0 a4,3 0 1,0 -8,0 Z"/>
+
+    <!-- 嘴巴（微笑曲线） -->
+    <path
+        android:fillColor="#FFB6C1"
+        android:pathData="M46,75 Q54,82 62,75 Q54,82 46,75 Z"/>
+</vector>

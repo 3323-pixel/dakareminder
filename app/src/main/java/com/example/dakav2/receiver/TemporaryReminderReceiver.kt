@@ -1,0 +1,38 @@
+package com.example.dakav2.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.example.dakav2.data.TemporaryReminderStore
+import com.example.dakav2.service.AlarmService
+import com.example.dakav2.util.DiagnosticsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class TemporaryReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_TEMP_REMINDER) return
+        val pendingResult = goAsync()
+        DiagnosticsStore.init(context)
+        val title = intent.getStringExtra("title") ?: "临时提醒"
+        val content = intent.getStringExtra("content") ?: "请按安排完成该事项"
+        val reminderId = intent.getStringExtra("reminder_id")
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                DiagnosticsStore.recordTempReminderFire("触发: $title")
+                if (!reminderId.isNullOrBlank()) {
+                    TemporaryReminderStore(context).deleteReminder(reminderId)
+                    DiagnosticsStore.recordTempReminderFire("已自动清理: $title")
+                }
+                AlarmService.startAlarm(context, title, content)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_TEMP_REMINDER = "com.example.daka.TEMP_REMINDER"
+    }
+}

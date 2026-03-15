@@ -1,0 +1,65 @@
+package com.example.dakav2.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.example.dakav2.auth.DakaAccountHelper
+import com.example.dakav2.data.SettingsRepository
+import com.example.dakav2.data.TemporaryReminderStore
+import com.example.dakav2.service.DakaJobService
+import com.example.dakav2.service.KeepAliveService
+import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ExactAlarmScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
+            intent.action == "android.intent.action.QUICKBOOT_POWERON") {
+
+            println("[BootReceiver] 开机启动，开始初始化服务...")
+
+            // 开机后启动前台服务
+            val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
+                action = KeepAliveService.ACTION_START
+            }
+            context.startForegroundService(serviceIntent)
+            println("[BootReceiver] 前台服务已启动")
+
+            // 启动账号同步
+            DakaAccountHelper.addAccount(context)
+            println("[BootReceiver] 账号同步已设置")
+
+            // 调度精确闹钟（不依赖 DataStore，不会 ANR）
+            if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
+                ExactAlarmScheduler.scheduleAllAlarms(context)
+                println("[BootReceiver] 精确闹钟已调度")
+            } else {
+                println("[BootReceiver] 没有精确闹钟权限")
+            }
+
+            // Bug #7 fix: use goAsync + coroutine instead of runBlocking to avoid ANR
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val intervalMinutes = SettingsRepository(context).checkIntervalMinutes.first()
+                    DakaJobService.scheduleJob(context, intervalMinutes)
+                    println("[BootReceiver] JobScheduler 任务已调度")
+
+                    DiagnosticsStore.init(context)
+                    TemporaryReminderStore(context).rescheduleAll()
+                    DiagnosticsStore.recordTempReminderSchedule("开机后已重调度临时提醒")
+                } catch (e: Exception) {
+                    println("[BootReceiver] 异步初始化异常: ${e.message}")
+                    // Fallback: schedule with default interval
+                    DakaJobService.scheduleJob(context)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
+    }
+}

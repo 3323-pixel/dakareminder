@@ -1,0 +1,249 @@
+package com.example.dakav2.util
+
+import android.content.Context
+import com.example.dakav2.data.TimePeriodSettings
+import kotlinx.coroutines.runBlocking
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+object SignChecker {
+
+    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    // 时间段定义
+    data class TimePeriod(
+        val name: String,
+        val startHour: Int,
+        val startMinute: Int,
+        val endHour: Int,
+        val endMinute: Int,
+        val signIndex: Int
+    ) {
+        fun isActive(currentTime: LocalTime): Boolean {
+            val start = LocalTime.of(startHour, startMinute)
+            val end = LocalTime.of(endHour, endMinute)
+            return !currentTime.isBefore(start) && !currentTime.isAfter(end)
+        }
+
+        /**
+         * 检查该时段是否需要检查（基于时段完成状态而非总次数）
+         * @param periodCompleted 该时段是否已完成（index0Submit, index1Submit, index2Submit）
+         */
+        fun shouldCheck(periodCompleted: Boolean): Boolean {
+            return !periodCompleted
+        }
+    }
+
+    /**
+     * 获取默认时间段
+     */
+    private fun getDefaultPeriods(): List<TimePeriod> {
+        return TimePeriodSettings.DEFAULT_PERIODS.map { config ->
+            TimePeriod(
+                name = config.name,
+                startHour = config.startHour,
+                startMinute = config.startMinute,
+                endHour = config.endHour,
+                endMinute = config.endMinute,
+                signIndex = config.index
+            )
+        }
+    }
+
+    /**
+     * 从Context获取自定义时间段（如果有）
+     */
+    private fun getPeriods(context: Context?): List<TimePeriod> {
+        return if (context != null) {
+            try {
+                val settings = TimePeriodSettings(context)
+                runBlocking {
+                    settings.getAllPeriods().map { config ->
+                        TimePeriod(
+                            name = config.name,
+                            startHour = config.startHour,
+                            startMinute = config.startMinute,
+                            endHour = config.endHour,
+                            endMinute = config.endMinute,
+                            signIndex = config.index
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                getDefaultPeriods()
+            }
+        } else {
+            getDefaultPeriods()
+        }
+    }
+
+    /**
+     * 检查是否需要提醒（新版本 - 基于时段完成状态）
+     * @param currentTime 当前时间字符串 "HH:mm"
+     * @param periodStatuses 三个时段的完成状态 [index0Submit, index1Submit, index2Submit]
+     */
+    fun shouldNotify(currentTime: String, periodStatuses: BooleanArray, context: Context? = null): Boolean {
+        val now = try {
+            LocalTime.parse(currentTime, timeFormatter)
+        } catch (e: Exception) {
+            LocalTime.now()
+        }
+
+        val periods = getPeriods(context)
+        return periods.any { period ->
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            period.isActive(now) && period.shouldCheck(periodCompleted)
+        }
+    }
+
+    /**
+     * 检查是否需要提醒（兼容旧版本 - 基于总次数，已废弃）
+     * 注意：这个方法有bug，错过一次后会一直提醒
+     */
+    @Deprecated("使用新版本 shouldNotify(currentTime, periodStatuses, context)")
+    fun shouldNotify(currentTime: String, signCount: Int, context: Context? = null): Boolean {
+        val now = try {
+            LocalTime.parse(currentTime, timeFormatter)
+        } catch (e: Exception) {
+            LocalTime.now()
+        }
+
+        val periods = getPeriods(context)
+        return periods.any { period ->
+            period.isActive(now) && signCount <= period.signIndex
+        }
+    }
+
+    /**
+     * 检查当前是否在打卡时间段内
+     */
+    fun isInSignPeriod(currentTime: LocalTime, periodCompleted: Boolean, periodIndex: Int, context: Context? = null): Boolean {
+        val periods = getPeriods(context)
+        val period = periods.getOrNull(periodIndex) ?: return false
+        return period.isActive(currentTime) && period.shouldCheck(periodCompleted)
+    }
+
+    /**
+     * 检查是否需要发起请求
+     */
+    fun shouldMakeRequest(periodStatuses: BooleanArray, context: Context? = null): Boolean {
+        val now = LocalTime.now()
+        val periods = getPeriods(context)
+        return periods.any { period ->
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            period.isActive(now) && period.shouldCheck(periodCompleted)
+        }
+    }
+
+    /**
+     * 获取当前活跃的时间段
+     */
+    fun getCurrentPeriod(currentTime: LocalTime, periodStatuses: BooleanArray, context: Context? = null): TimePeriod? {
+        val periods = getPeriods(context)
+        return periods.find { period ->
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            period.isActive(currentTime) && period.shouldCheck(periodCompleted)
+        }
+    }
+
+    /**
+     * 获取打卡状态描述
+     */
+    fun getSignStatusDescription(signCount: Int): String {
+        return when (signCount) {
+            0 -> "今日尚未打卡"
+            1 -> "今日已打卡 1 次（还需 2 次）"
+            2 -> "今日已打卡 2 次（还需 1 次）"
+            3 -> "今日打卡已完成！"
+            else -> "今日已打卡 $signCount 次"
+        }
+    }
+
+    /**
+     * 获取下次打卡时间段（基于完成状态）
+     */
+    fun getNextSignPeriod(periodStatuses: BooleanArray, context: Context? = null): String {
+        val now = LocalTime.now()
+        val periods = getPeriods(context)
+
+        // 找到第一个未完成的时段
+        for (period in periods) {
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            if (!periodCompleted) {
+                return "${period.name} ${String.format("%02d:%02d", period.startHour, period.startMinute)}-${String.format("%02d:%02d", period.endHour, period.endMinute)}"
+            }
+        }
+
+        return "已完成"
+    }
+
+    /**
+     * 获取当前时段剩余时间（基于完成状态）
+     */
+    fun getNextSignDuration(periodStatuses: BooleanArray, context: Context? = null): Duration {
+        val now = LocalDateTime.now()
+        val localTime = LocalTime.now()
+        val today = LocalDate.now()
+        val periods = getPeriods(context)
+
+        // 找到第一个未完成的时段
+        for (period in periods) {
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            if (periodCompleted) continue
+
+            val periodStart = LocalTime.of(period.startHour, period.startMinute)
+            val periodEnd = LocalTime.of(period.endHour, period.endMinute)
+
+            return when {
+                // 还没到时段开始
+                localTime.isBefore(periodStart) -> {
+                    val start = LocalDateTime.of(today, periodStart)
+                    Duration.between(now, start)
+                }
+                // 在时段内
+                !localTime.isBefore(periodStart) && !localTime.isAfter(periodEnd) -> {
+                    val end = LocalDateTime.of(today, periodEnd)
+                    Duration.between(now, end)
+                }
+                // 时段已过，继续找下一个
+                else -> continue
+            }
+        }
+
+        // 所有时段都完成了，或者都过了，到明天第一个时段
+        val tomorrowFirst = LocalDateTime.of(today.plusDays(1), LocalTime.of(periods[0].startHour, periods[0].startMinute))
+        return Duration.between(now, tomorrowFirst)
+    }
+
+    /**
+     * 获取下一个打卡时间点信息
+     */
+    fun getNextSignTimeInfo(periodStatuses: BooleanArray, context: Context? = null): Pair<String, Boolean> {
+        val now = LocalTime.now()
+        val periods = getPeriods(context)
+
+        // 找到第一个未完成的时段
+        for (period in periods) {
+            val periodCompleted = periodStatuses.getOrNull(period.signIndex) ?: true
+            if (!periodCompleted) {
+                val periodTime = LocalTime.of(period.startHour, period.startMinute)
+                return Pair(
+                    String.format("%02d:%02d", period.startHour, period.startMinute),
+                    !now.isBefore(periodTime)
+                )
+            }
+        }
+
+        return Pair("00:00", false)
+    }
+
+    /**
+     * 获取所有时间段列表（UI显示用）
+     */
+    fun getAllPeriods(context: Context? = null): List<TimePeriod> {
+        return getPeriods(context)
+    }
+}

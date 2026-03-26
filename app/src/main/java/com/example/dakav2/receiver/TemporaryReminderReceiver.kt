@@ -16,16 +16,23 @@ class TemporaryReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         DiagnosticsStore.init(context)
         val title = intent.getStringExtra("title") ?: "临时提醒"
-        val content = intent.getStringExtra("content") ?: "请按安排完成该事项"
+        val content = buildString {
+            val detail = intent.getStringExtra("content").orEmpty().trim()
+            val location = intent.getStringExtra("location").orEmpty().trim()
+            if (detail.isNotBlank()) append(detail) else append("请按安排完成该事项")
+            if (location.isNotBlank()) {
+                append("\n地点：")
+                append(location)
+            }
+        }
         val reminderId = intent.getStringExtra("reminder_id")
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 DiagnosticsStore.recordTempReminderFire("触发: $title")
                 if (!reminderId.isNullOrBlank()) {
-                    TemporaryReminderStore(context).deleteReminder(reminderId)
-                    DiagnosticsStore.recordTempReminderFire("已自动清理: $title")
+                    TemporaryReminderStore(context).onReminderTriggered(reminderId)
                 }
-                AlarmService.startAlarm(context, title, content)
+                AlarmService.startAlarm(context, title, content, reminderId ?: "", true)
             } finally {
                 pendingResult.finish()
             }

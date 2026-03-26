@@ -469,9 +469,36 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addTempReminder(title: String, content: String, dateTime: java.time.LocalDateTime, advanceMinutes: Int) {
+    fun addTempReminder(
+        title: String,
+        content: String,
+        location: String,
+        dateTime: java.time.LocalDateTime,
+        advanceMinutes: Int,
+        repeatType: String,
+        weeklyDays: List<Int>
+    ) {
         viewModelScope.launch {
-            tempReminderStore.addReminder(title, content, dateTime, advanceMinutes)
+            tempReminderStore.addReminder(title, content, location, dateTime, advanceMinutes, repeatType, weeklyDays)
+        }
+    }
+
+    fun updateTempReminder(reminder: TemporaryReminder) {
+        viewModelScope.launch {
+            tempReminderStore.updateReminder(reminder)
+        }
+    }
+
+
+    fun completeTempReminder(id: String) {
+        viewModelScope.launch {
+            tempReminderStore.completeReminder(id)
+        }
+    }
+
+    fun snoozeTempReminder(id: String, minutes: Int = 10) {
+        viewModelScope.launch {
+            tempReminderStore.snoozeReminder(id, minutes)
         }
     }
 

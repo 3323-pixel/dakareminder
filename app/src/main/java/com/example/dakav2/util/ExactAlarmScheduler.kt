@@ -9,8 +9,6 @@ import android.provider.Settings
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.receiver.AlarmReceiver
 import com.example.dakav2.data.SettingsRepository
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -131,20 +129,35 @@ object ExactAlarmScheduler {
 
     /**
      * 重新调度指定时间段的闹钟到明天
+     * 修复：处理跨天时段（如 20:00-02:00）的边界计算
      */
     fun scheduleNextFollowUpAlarm(context: Context, periodIndex: Int): Boolean {
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            DiagnosticsStore.recordExactAlarmSchedule("未调度：精确闹钟权限未授权")
             return false
         }
 
         val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex } ?: return false
         val now = LocalDateTime.now()
-        val periodEnd = LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute))
+        
+        // 修复：处理跨天时段（如 20:00-02:00）
+        // 如果结束时间早于开始时间，说明是跨天时段
+        val periodStart = LocalTime.of(period.startHour, period.startMinute)
+        val periodEndTime = LocalTime.of(period.endHour, period.endMinute)
+        val periodEnd = if (periodEndTime.isBefore(periodStart)) {
+            // 跨天时段：结束时间是明天
+            LocalDateTime.of(LocalDate.now().plusDays(1), periodEndTime)
+        } else {
+            // 非跨天时段：结束时间是今天
+            LocalDateTime.of(LocalDate.now(), periodEndTime)
+        }
+        
         if (!now.isBefore(periodEnd)) {
             cancelFollowUpAlarm(context, periodIndex)
+            println("[ExactAlarmScheduler] 当前时间已超过时段结束时间，取消补提醒: periodIndex=$periodIndex")
             return false
         }
 
@@ -152,6 +165,7 @@ object ExactAlarmScheduler {
         val nextTrigger = now.plusMinutes(intervalMinutes.toLong()).withSecond(0).withNano(0)
         if (nextTrigger.isAfter(periodEnd)) {
             cancelFollowUpAlarm(context, periodIndex)
+            println("[ExactAlarmScheduler] 下次触发时间超过时段结束，取消补提醒: periodIndex=$periodIndex")
             return false
         }
 
@@ -184,10 +198,12 @@ object ExactAlarmScheduler {
                     pendingIntent
                 )
             }
-            println("[ExactAlarmScheduler] 已调度时段内补提醒: periodIndex=$periodIndex, time=$nextTrigger")
+            println("[ExactAlarmScheduler] 已调度时段内补提醒: periodIndex=$periodIndex, time=$nextTrigger, periodEnd=$periodEnd")
+            DiagnosticsStore.recordExactAlarmSchedule("补提醒 period=$periodIndex @ ${nextTrigger.toLocalTime()}")
             return true
         } catch (e: SecurityException) {
             println("[ExactAlarmScheduler] 调度时段内补提醒失败: ${e.message}")
+            DiagnosticsStore.recordExactAlarmSchedule("补提醒失败: ${e.message}")
             return false
         }
     }
@@ -274,15 +290,9 @@ object ExactAlarmScheduler {
         alarmManager: AlarmManager,
         periods: List<SignChecker.TimePeriod>
     ) {
-        // Bug #3 fix: check if guardian is enabled before scheduling
-        val guardianEnabled = try {
-            val settingsRepository = com.example.dakav2.data.SettingsRepository(context)
-            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                settingsRepository.guardianEnabled.first()
-            }
-        } catch (e: Exception) {
-            false
-        }
+        // Fix: 使用同步缓存读取，避免 runBlocking 导致 ANR
+        com.example.dakav2.data.SettingsCache.init(context)
+        val guardianEnabled = com.example.dakav2.data.SettingsCache.isGuardianEnabled()
         if (!guardianEnabled) {
             println("[ExactAlarmScheduler] 家属通知未启用，跳过调度家属闹钟")
             return
@@ -487,11 +497,10 @@ object ExactAlarmScheduler {
     }
 
     private fun getCheckIntervalMinutes(context: Context): Int {
+        // 使用 SettingsCache 同步读取，避免 runBlocking
         return try {
-            runBlocking {
-                val minutes = SettingsRepository(context).checkIntervalMinutes.first()
-                if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
-            }
+            com.example.dakav2.data.SettingsCache.init(context)
+            com.example.dakav2.data.SettingsCache.getCheckIntervalMinutes()
         } catch (e: Exception) {
             AppConstants.CHECK_INTERVAL_MINUTES
         }

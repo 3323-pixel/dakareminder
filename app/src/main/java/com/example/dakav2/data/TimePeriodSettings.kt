@@ -17,8 +17,11 @@ class TimePeriodSettings(private val context: Context) {
 
     /**
      * 时段配置数据类
+     * @param stableId 稳定唯一标识，用于打卡状态绑定，不因重排/删除而改变
+     * @param index 显示排序索引，可随重排改变
      */
     data class PeriodConfig(
+        val stableId: String,
         val index: Int,
         val name: String,
         val startHour: Int,
@@ -29,12 +32,24 @@ class TimePeriodSettings(private val context: Context) {
         fun getStartTime(): String = String.format("%02d:%02d", startHour, startMinute)
         fun getEndTime(): String = String.format("%02d:%02d", endHour, endMinute)
         fun getTimeRange(): String = "${getStartTime()}-${getEndTime()}"
+
+        /**
+         * 生成基于时间的稳定ID（用于兼容旧数据）
+         */
+        fun generateTimeBasedId(): String = "period_${startHour}_${startMinute}_${endHour}_${endMinute}"
+
+        companion object {
+            fun generateNewId(): String = java.util.UUID.randomUUID().toString()
+        }
     }
 
     companion object {
         const val MAX_PERIODS = 5
         private val PERIOD_COUNT = intPreferencesKey("period_count")
+        private val PERIOD_IDS_MIGRATED = booleanPreferencesKey("period_ids_migrated")
+
         // 时段0（早上）
+        private val PERIOD_0_STABLE_ID = stringPreferencesKey("period_0_stable_id")
         private val PERIOD_0_START_HOUR = intPreferencesKey("period_0_start_hour")
         private val PERIOD_0_START_MINUTE = intPreferencesKey("period_0_start_minute")
         private val PERIOD_0_END_HOUR = intPreferencesKey("period_0_end_hour")
@@ -42,6 +57,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_0_NAME = stringPreferencesKey("period_0_name")
 
         // 时段1（下午）
+        private val PERIOD_1_STABLE_ID = stringPreferencesKey("period_1_stable_id")
         private val PERIOD_1_START_HOUR = intPreferencesKey("period_1_start_hour")
         private val PERIOD_1_START_MINUTE = intPreferencesKey("period_1_start_minute")
         private val PERIOD_1_END_HOUR = intPreferencesKey("period_1_end_hour")
@@ -49,6 +65,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_1_NAME = stringPreferencesKey("period_1_name")
 
         // 时段2（晚上）
+        private val PERIOD_2_STABLE_ID = stringPreferencesKey("period_2_stable_id")
         private val PERIOD_2_START_HOUR = intPreferencesKey("period_2_start_hour")
         private val PERIOD_2_START_MINUTE = intPreferencesKey("period_2_start_minute")
         private val PERIOD_2_END_HOUR = intPreferencesKey("period_2_end_hour")
@@ -56,6 +73,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_2_NAME = stringPreferencesKey("period_2_name")
 
         // 时段3
+        private val PERIOD_3_STABLE_ID = stringPreferencesKey("period_3_stable_id")
         private val PERIOD_3_START_HOUR = intPreferencesKey("period_3_start_hour")
         private val PERIOD_3_START_MINUTE = intPreferencesKey("period_3_start_minute")
         private val PERIOD_3_END_HOUR = intPreferencesKey("period_3_end_hour")
@@ -63,15 +81,17 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_3_NAME = stringPreferencesKey("period_3_name")
 
         // 时段4
+        private val PERIOD_4_STABLE_ID = stringPreferencesKey("period_4_stable_id")
         private val PERIOD_4_START_HOUR = intPreferencesKey("period_4_start_hour")
         private val PERIOD_4_START_MINUTE = intPreferencesKey("period_4_start_minute")
         private val PERIOD_4_END_HOUR = intPreferencesKey("period_4_end_hour")
         private val PERIOD_4_END_MINUTE = intPreferencesKey("period_4_end_minute")
         private val PERIOD_4_NAME = stringPreferencesKey("period_4_name")
 
-        // 默认时间段
+        // 默认时间段（使用基于时间的稳定ID，确保跨版本兼容）
         val DEFAULT_PERIODS = listOf(
             PeriodConfig(
+                stableId = "period_9_30_11_0",
                 index = 0,
                 name = "早上",
                 startHour = 9,
@@ -80,6 +100,7 @@ class TimePeriodSettings(private val context: Context) {
                 endMinute = 0
             ),
             PeriodConfig(
+                stableId = "period_14_20_17_0",
                 index = 1,
                 name = "下午",
                 startHour = 14,
@@ -88,6 +109,7 @@ class TimePeriodSettings(private val context: Context) {
                 endMinute = 0
             ),
             PeriodConfig(
+                stableId = "period_20_20_23_0",
                 index = 2,
                 name = "晚上",
                 startHour = 20,

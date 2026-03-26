@@ -12,7 +12,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.dakav2.data.ManualSignManager
 import com.example.dakav2.data.SettingsRepository
@@ -41,8 +40,6 @@ class DakaJobService : JobService() {
         private val LAST_CHECK_PERIOD_KEY = intPreferencesKey("last_check_period")
         private val LAST_SIGN_COUNT_KEY = intPreferencesKey("last_sign_count")
         private val LAST_CHECK_DATE_KEY = stringPreferencesKey("last_check_date")
-        private val LAST_NOTIFIED_PERIOD_KEY = stringPreferencesKey("last_notified_period")  // 格式: "date_periodIndex"
-        private val LAST_NOTIFIED_TIME_KEY = longPreferencesKey("last_notified_time")
 
         fun scheduleJob(context: Context, intervalMinutes: Int = JOB_INTERVAL_MINUTES) {
             val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
@@ -141,9 +138,6 @@ class DakaJobService : JobService() {
 
     private suspend fun checkManualMode(intervalMinutes: Int): Boolean {
         val dataStore = applicationContext.jobDataStore
-        val manualPrefs = dataStore.data.first()
-        val lastNotifiedPeriod = manualPrefs[LAST_NOTIFIED_PERIOD_KEY] ?: ""
-        val lastNotifiedTime = manualPrefs[LAST_NOTIFIED_TIME_KEY] ?: 0L
         val currentDate = java.time.LocalDate.now().toString()
         val currentTime = java.time.LocalTime.now()
 
@@ -168,36 +162,6 @@ class DakaJobService : JobService() {
             return true
         }
 
-        val currentPeriodKey = "${currentDate}_${currentPeriod.signIndex}"
-        // 关闭弹窗后 2 分钟内强制锁定 + 同分钟内禁止二次弹窗
-        val nowMillisLock = System.currentTimeMillis()
-        val lockMillis = 2 * 60 * 1000L
-        val nowMinuteKey = nowMillisLock / 60000L
-        SignCacheManager.init(applicationContext)
-        val lastDismiss = SignCacheManager.getLastDismissTime()
-        val lastDismissMinute = SignCacheManager.getLastDismissMinuteKey()
-        if (lastDismissMinute > 0 && lastDismissMinute == nowMinuteKey) {
-            val remain = 60 - (java.time.Instant.ofEpochMilli(nowMillisLock).atZone(java.time.ZoneId.systemDefault()).second)
-            DiagnosticsStore.recordLockRemaining("同分钟锁定: 剩余${remain}秒")
-            println("[DakaJobService] 手动模式 - 同分钟内已关闭弹窗，跳过提醒")
-            DiagnosticsStore.recordJobCheck("手动模式：同分钟内锁定 -> 跳过")
-            return true
-        }
-        if (lastDismiss > 0 && (nowMillisLock - lastDismiss) < lockMillis) {
-            val remain = ((lockMillis - (nowMillisLock - lastDismiss)) / 1000).coerceAtLeast(0)
-            DiagnosticsStore.recordLockRemaining("2分钟锁定: 剩余${remain}秒")
-            println("[DakaJobService] 手动模式 - 关闭弹窗后2分钟内，跳过提醒")
-            DiagnosticsStore.recordJobCheck("手动模式：关闭弹窗后2分钟内 -> 跳过")
-            return true
-        }
-        val nowMillis = System.currentTimeMillis()
-        val intervalMillis = intervalMinutes * 60 * 1000L
-        if (lastNotifiedPeriod == currentPeriodKey && (nowMillis - lastNotifiedTime) < intervalMillis) {
-            println("[DakaJobService] 手动模式 - 时段 ${currentPeriod.name} ${intervalMinutes}分钟内已提醒过，跳过提醒")
-            DiagnosticsStore.recordJobCheck("手动模式：${intervalMinutes}分钟内已提醒过 -> 跳过")
-            return true
-        }
-
         val isPeriodCompleted = records.firstOrNull { it.periodIndex == currentPeriod.signIndex }?.completed ?: false
         println("[DakaJobService] 手动模式 - 时段 ${currentPeriod.name} 是否完成: $isPeriodCompleted")
 
@@ -208,25 +172,34 @@ class DakaJobService : JobService() {
             preferences[LAST_CHECK_DATE_KEY] = currentDate
         }
 
-        if (!isPeriodCompleted) {
-            val (blocked, reason) = ReminderGate.shouldBlock(applicationContext, "Job")
-            if (blocked) {
-                DiagnosticsStore.recordJobCheck(reason ?: "Job锁定")
-                return true
-            }
+        val decision = ReminderGate.evaluate(
+            context = applicationContext,
+            periodIndex = currentPeriod.signIndex,
+            isPeriodCompleted = isPeriodCompleted,
+            intervalMinutes = intervalMinutes,
+            source = "Job"
+        )
+
+        when (decision.action) {
+            ReminderGate.Decision.Action.TRIGGER -> {
             println("[DakaJobService] 手动模式 - 需要提醒！")
             DiagnosticsStore.recordJobCheck("手动模式：未完成 -> 提醒")
             val notificationHelper = NotificationHelper(applicationContext)
             notificationHelper.showReminder(completedCount)
             ReminderGate.markTriggered(applicationContext)
-            dataStore.edit { preferences ->
-                preferences[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-                preferences[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
+                println("[DakaJobService] 手动模式 - 已记录提醒时段: ${decision.periodKey}")
             }
-            println("[DakaJobService] 手动模式 - 已记录提醒时段: $currentPeriodKey")
-        } else {
+
+            ReminderGate.Decision.Action.SKIP_COMPLETED -> {
             println("[DakaJobService] 手动模式 - 当前时段已完成，不需要提醒")
             DiagnosticsStore.recordJobCheck("手动模式：已完成 -> 不提醒")
+            }
+
+            ReminderGate.Decision.Action.SKIP_DISMISS_LOCK,
+            ReminderGate.Decision.Action.SKIP_PERIOD_THROTTLE,
+            ReminderGate.Decision.Action.SKIP_GLOBAL_LOCK -> {
+                DiagnosticsStore.recordJobCheck(decision.reason)
+            }
         }
 
         return true

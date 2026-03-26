@@ -29,6 +29,9 @@ object DiagnosticsStore {
     private const val KEY_LOCK_REMAINING = "lock_remaining"
     private const val KEY_TEMP_REMINDER_SCHEDULE = "temp_reminder_schedule"
     private const val KEY_TEMP_REMINDER_FIRE = "temp_reminder_fire"
+    private const val KEY_FULL_SCREEN_PERMISSION = "full_screen_permission"
+    private const val KEY_OVERLAY_PERMISSION = "overlay_permission"
+    private const val KEY_CAPABILITY_STATUS = "capability_status"
 
     private lateinit var prefs: SharedPreferences
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")

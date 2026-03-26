@@ -41,7 +41,10 @@ fun TemporaryReminderCard(
 
     val monthReminders = reminders.filter { LocalDateTime.parse(it.dateTime).toLocalDate().let { date -> YearMonth.from(date) == selectedMonth } }
     val filteredReminders = monthReminders.filter { selectedDate == null || LocalDateTime.parse(it.dateTime).toLocalDate() == selectedDate }
-    val grouped = filteredReminders.sortedBy { it.dateTime }.groupBy { LocalDateTime.parse(it.dateTime).toLocalDate() }
+    val grouped = filteredReminders.sortedWith(
+        compareByDescending<TemporaryReminder> { it.state == TemporaryReminder.STATE_TRIGGERED }
+            .thenBy { it.dateTime }
+    ).groupBy { LocalDateTime.parse(it.dateTime).toLocalDate() }
 
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
         Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -76,16 +79,39 @@ fun TemporaryReminderCard(
                 Text(date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 items.forEach { reminder ->
                     val dateTime = LocalDateTime.parse(reminder.dateTime)
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    val isTriggered = reminder.state == TemporaryReminder.STATE_TRIGGERED
+                    val isSnoozed = reminder.state == TemporaryReminder.STATE_SNOOZED
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isTriggered) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        elevation = if (isTriggered) CardDefaults.cardElevation(defaultElevation = 4.dp) else CardDefaults.cardElevation()
+                    ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(reminder.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(reminder.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        if (isTriggered) {
+                                            Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
+                                                Text("提醒中", modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onPrimary)
+                                            }
+                                        } else if (isSnoozed) {
+                                            Surface(color = MaterialTheme.colorScheme.secondary, shape = CircleShape) {
+                                                Text("稍后提醒", modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSecondary)
+                                            }
+                                        }
+                                    }
                                     Text(
                                         "${dateTime.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))} · ${reminder.getDisplayRepeatText()} · 提前${reminder.advanceMinutes}分钟",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (isSnoozed && reminder.snoozeUntil.isNotBlank()) {
+                                        val snoozeTime = LocalDateTime.parse(reminder.snoozeUntil)
+                                        Text("将于 ${snoozeTime.format(DateTimeFormatter.ofPattern("HH:mm"))} 再次提醒", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                                    }
                                     if (reminder.location.isNotBlank()) {
                                         Text("地点：${reminder.location}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -97,7 +123,10 @@ fun TemporaryReminderCard(
                             }
                             if (reminder.content.isNotBlank()) Text(reminder.content, fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onComplete(reminder.id) }) {
+                                Button(
+                                    onClick = { onComplete(reminder.id) },
+                                    colors = if (isTriggered) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
+                                ) {
                                     Text(if (reminder.isWeekly()) "完成本次" else "标记完成")
                                 }
                             }

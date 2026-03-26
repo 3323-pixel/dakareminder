@@ -75,23 +75,28 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[CHECK_INTERVAL_MINUTES_KEY] = minutes
         }
+        SettingsCache.setCheckIntervalMinutes(minutes)
     }
 
     suspend fun setGuardianEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[GUARDIAN_ENABLED_KEY] = enabled
         }
+        // 同步到缓存，供同步读取使用
+        SettingsCache.setGuardianEnabled(enabled)
     }
 
     suspend fun saveGuardianSendKey(key: String) {
         context.dataStore.edit { preferences ->
             preferences[GUARDIAN_SEND_KEY] = key
         }
+        SettingsCache.setGuardianSendKey(key)
     }
 
     suspend fun saveGuardianName(name: String) {
         context.dataStore.edit { preferences ->
             preferences[GUARDIAN_NAME_KEY] = name
         }
+        SettingsCache.setGuardianName(name)
     }
 }

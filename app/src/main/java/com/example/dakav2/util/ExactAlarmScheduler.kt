@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import com.example.dakav2.util.AppConstants
 import com.example.dakav2.receiver.AlarmReceiver
+import com.example.dakav2.data.SettingsRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -20,8 +23,10 @@ import java.time.ZoneId
 object ExactAlarmScheduler {
 
     private const val REQUEST_CODE_BASE = 1000
+    private const val FOLLOW_UP_REQUEST_CODE_BASE = 3000
     private const val GUARDIAN_REQUEST_CODE_BASE = 2000
     const val ACTION_GUARDIAN_CHECK = "com.example.daka.GUARDIAN_CHECK"
+    const val ACTION_FOLLOW_UP_ALARM = "com.example.daka.FOLLOW_UP_ALARM"
 
     // 默认打卡时间点（用于兜底）
     private val DEFAULT_TIME = LocalTime.of(9, 0)
@@ -127,6 +132,86 @@ object ExactAlarmScheduler {
     /**
      * 重新调度指定时间段的闹钟到明天
      */
+    fun scheduleNextFollowUpAlarm(context: Context, periodIndex: Int): Boolean {
+        DiagnosticsStore.init(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            return false
+        }
+
+        val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex } ?: return false
+        val now = LocalDateTime.now()
+        val periodEnd = LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute))
+        if (!now.isBefore(periodEnd)) {
+            cancelFollowUpAlarm(context, periodIndex)
+            return false
+        }
+
+        val intervalMinutes = getCheckIntervalMinutes(context)
+        val nextTrigger = now.plusMinutes(intervalMinutes.toLong()).withSecond(0).withNano(0)
+        if (nextTrigger.isAfter(periodEnd)) {
+            cancelFollowUpAlarm(context, periodIndex)
+            return false
+        }
+
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = ACTION_FOLLOW_UP_ALARM
+            putExtra("period_index", periodIndex)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            FOLLOW_UP_REQUEST_CODE_BASE + periodIndex,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAtMillis = nextTrigger
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setExact(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
+            println("[ExactAlarmScheduler] 已调度时段内补提醒: periodIndex=$periodIndex, time=$nextTrigger")
+            return true
+        } catch (e: SecurityException) {
+            println("[ExactAlarmScheduler] 调度时段内补提醒失败: ${e.message}")
+            return false
+        }
+    }
+
+    fun cancelFollowUpAlarm(context: Context, periodIndex: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = ACTION_FOLLOW_UP_ALARM
+            putExtra("period_index", periodIndex)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            FOLLOW_UP_REQUEST_CODE_BASE + periodIndex,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pendingIntent)
+    }
+
+    fun scheduleFollowUpForCurrentPeriodIfNeeded(context: Context): Boolean {
+        val currentPeriod = SignChecker.getCurrentPeriod(LocalTime.now(), context) ?: return false
+        return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
+    }
+
     fun rescheduleAlarmForTomorrow(context: Context, periodIndex: Int) {
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -344,6 +429,21 @@ object ExactAlarmScheduler {
             alarmManager.cancel(pendingIntent)
         }
 
+        // 取消所有时段内补提醒闹钟
+        (0 until 10).forEach { idx ->
+            val requestCode = FOLLOW_UP_REQUEST_CODE_BASE + idx
+            val intent = Intent(context, AlarmReceiver::class.java).apply {
+                action = ACTION_FOLLOW_UP_ALARM
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pendingIntent)
+        }
+
         // 取消所有家属通知闹钟
         (0 until 10).forEach { idx ->
             val requestCode = GUARDIAN_REQUEST_CODE_BASE + idx
@@ -383,6 +483,17 @@ object ExactAlarmScheduler {
             }
         } else {
             null
+        }
+    }
+
+    private fun getCheckIntervalMinutes(context: Context): Int {
+        return try {
+            runBlocking {
+                val minutes = SettingsRepository(context).checkIntervalMinutes.first()
+                if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
+            }
+        } catch (e: Exception) {
+            AppConstants.CHECK_INTERVAL_MINUTES
         }
     }
 

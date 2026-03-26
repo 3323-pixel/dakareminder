@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import java.time.format.DateTimeFormatter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.dakav2.auth.DakaAccountHelper
+import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TemporaryReminderStore
 import com.example.dakav2.service.DakaJobService
 import com.example.dakav2.service.KeepAliveService
@@ -52,6 +53,7 @@ import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.ReminderCountdown
 import java.time.LocalTime
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -84,6 +86,9 @@ class MainActivity : ComponentActivity() {
 
         // 调度精确闹钟
         scheduleExactAlarms()
+
+        // 如果当前已经处于打卡时段，补建下一次精确补提醒
+        ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(this)
 
         // 检查悬浮窗权限
         checkOverlayPermission()
@@ -374,8 +379,14 @@ class MainActivity : ComponentActivity() {
                                 viewModel.deletePeriod(period)
                             },
                             tempReminders = uiState.tempReminders,
-                            onAddTempReminder = { title, content, dateTime, advance ->
-                                viewModel.addTempReminder(title, content, dateTime, advance)
+                            onAddTempReminder = { title, content, location, dateTime, advance, repeatType, weeklyDays ->
+                                viewModel.addTempReminder(title, content, location, dateTime, advance, repeatType, weeklyDays)
+                            },
+                            onUpdateTempReminder = { reminder ->
+                                viewModel.updateTempReminder(reminder)
+                            },
+                            onCompleteTempReminder = { id ->
+                                viewModel.completeTempReminder(id)
                             },
                             onDeleteTempReminder = { id ->
                                 viewModel.deleteTempReminder(id)
@@ -396,9 +407,12 @@ class MainActivity : ComponentActivity() {
 
     private fun startPeriodicWork() {
         println("[MainActivity] 启动定时任务 (JobScheduler)")
-        DakaJobService.scheduleJob(this)
-        DakaWorkerScheduler.schedulePeriodicWork(this, com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES)
-        println("[MainActivity] 定时任务已调度 (以JobScheduler配置为准)")
+        lifecycleScope.launch {
+            val interval = SettingsRepository(this@MainActivity).checkIntervalMinutes.first()
+            DakaJobService.scheduleJob(this@MainActivity, interval)
+            DakaWorkerScheduler.schedulePeriodicWork(this@MainActivity, interval)
+            println("[MainActivity] 定时任务已调度 interval=${interval}min")
+        }
     }
 
     private fun startKeepAliveService() {

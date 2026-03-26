@@ -26,7 +26,9 @@ fun SettingsScreen(
     onAddPeriod: () -> Unit = {},
     onDeletePeriod: (TimePeriodSettings.PeriodConfig) -> Unit = {},
     tempReminders: List<com.example.dakav2.data.TemporaryReminder> = emptyList(),
-    onAddTempReminder: (String, String, java.time.LocalDateTime, Int) -> Unit = { _, _, _, _ -> },
+    onAddTempReminder: (String, String, String, java.time.LocalDateTime, Int, String, List<Int>) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateTempReminder: (com.example.dakav2.data.TemporaryReminder) -> Unit = {},
+    onCompleteTempReminder: (String) -> Unit = {},
     onDeleteTempReminder: (String) -> Unit = {},
     guardianEnabled: Boolean = false,
     guardianSendKey: String = "",
@@ -138,6 +140,8 @@ fun SettingsScreen(
         TemporaryReminderCard(
             reminders = tempReminders,
             onAdd = onAddTempReminder,
+            onUpdate = onUpdateTempReminder,
+            onComplete = onCompleteTempReminder,
             onDelete = onDeleteTempReminder
         )
 

@@ -7,6 +7,7 @@ import com.example.dakav2.auth.DakaAccountHelper
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TemporaryReminderStore
 import com.example.dakav2.service.DakaJobService
+import com.example.dakav2.service.DakaWorkerScheduler
 import com.example.dakav2.service.KeepAliveService
 import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.ExactAlarmScheduler
@@ -36,6 +37,7 @@ class BootReceiver : BroadcastReceiver() {
             // 调度精确闹钟（不依赖 DataStore，不会 ANR）
             if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
                 ExactAlarmScheduler.scheduleAllAlarms(context)
+                ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
                 println("[BootReceiver] 精确闹钟已调度")
             } else {
                 println("[BootReceiver] 没有精确闹钟权限")
@@ -47,6 +49,7 @@ class BootReceiver : BroadcastReceiver() {
                 try {
                     val intervalMinutes = SettingsRepository(context).checkIntervalMinutes.first()
                     DakaJobService.scheduleJob(context, intervalMinutes)
+                    DakaWorkerScheduler.schedulePeriodicWork(context, intervalMinutes)
                     println("[BootReceiver] JobScheduler 任务已调度")
 
                     DiagnosticsStore.init(context)
@@ -56,6 +59,7 @@ class BootReceiver : BroadcastReceiver() {
                     println("[BootReceiver] 异步初始化异常: ${e.message}")
                     // Fallback: schedule with default interval
                     DakaJobService.scheduleJob(context)
+                    DakaWorkerScheduler.schedulePeriodicWork(context, com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES)
                 } finally {
                     pendingResult.finish()
                 }

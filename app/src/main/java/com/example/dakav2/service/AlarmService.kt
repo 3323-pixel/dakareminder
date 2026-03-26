@@ -24,6 +24,8 @@ class AlarmService : Service() {
     private var popupCheckRunnable: Runnable? = null
     private var currentTitle: String = "打卡提醒"
     private var currentMessage: String = "请及时完成今日打卡"
+    private var currentReminderId: String = ""
+    private var currentCanSnooze: Boolean = false
     private val popupCheckDelayMs = 8000L
 
     companion object {
@@ -33,12 +35,16 @@ class AlarmService : Service() {
         const val ACTION_STOP = "com.example.daka.STOP_ALARM"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_MESSAGE = "extra_message"
+        const val EXTRA_REMINDER_ID = "extra_reminder_id"
+        const val EXTRA_CAN_SNOOZE = "extra_can_snooze"
 
-        fun startAlarm(context: Context, title: String = "打卡提醒", message: String = "请及时完成今日打卡") {
+        fun startAlarm(context: Context, title: String = "打卡提醒", message: String = "请及时完成今日打卡", reminderId: String = "", canSnooze: Boolean = false) {
             val intent = Intent(context, AlarmService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_MESSAGE, message)
+                putExtra(EXTRA_REMINDER_ID, reminderId)
+                putExtra(EXTRA_CAN_SNOOZE, canSnooze)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -90,6 +96,8 @@ class AlarmService : Service() {
             ACTION_START -> {
                 currentTitle = intent.getStringExtra(EXTRA_TITLE) ?: "打卡提醒"
                 currentMessage = intent.getStringExtra(EXTRA_MESSAGE) ?: "请及时完成今日打卡"
+                currentReminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: ""
+                currentCanSnooze = intent.getBooleanExtra(EXTRA_CAN_SNOOZE, false)
                 startAlarm()
             }
             ACTION_STOP -> {
@@ -193,6 +201,8 @@ class AlarmService : Service() {
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 putExtra(EXTRA_TITLE, currentTitle)
                 putExtra(EXTRA_MESSAGE, currentMessage)
+                putExtra(EXTRA_REMINDER_ID, currentReminderId)
+                putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
             }
             startActivity(intent)
             println("[AlarmService] 已打开提醒页面")
@@ -274,6 +284,8 @@ class AlarmService : Service() {
                     Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(EXTRA_TITLE, currentTitle)
             putExtra(EXTRA_MESSAGE, currentMessage)
+            putExtra(EXTRA_REMINDER_ID, currentReminderId)
+            putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
         }
 
         val fullScreenPendingIntent = PendingIntent.getActivity(
@@ -324,6 +336,8 @@ class AlarmService : Service() {
                     Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(EXTRA_TITLE, currentTitle)
             putExtra(EXTRA_MESSAGE, currentMessage)
+            putExtra(EXTRA_REMINDER_ID, currentReminderId)
+            putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
         }
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,

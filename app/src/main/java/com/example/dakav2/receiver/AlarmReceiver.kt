@@ -34,7 +34,9 @@ class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        if (action != "com.example.daka.EXACT_ALARM" && action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK) {
+        if (action != "com.example.daka.EXACT_ALARM" &&
+            action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK &&
+            action != ExactAlarmScheduler.ACTION_FOLLOW_UP_ALARM) {
             return
         }
 
@@ -65,12 +67,14 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // 常规打卡提醒闹钟
+        // 常规打卡提醒闹钟 / 时段内补提醒闹钟
         DiagnosticsStore.recordAlarmReceiver(periodIndex)
 
-        // 立即重新调度明天的闹钟
-        ExactAlarmScheduler.rescheduleAlarmForTomorrow(context, periodIndex)
-        println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
+        if (action == "com.example.daka.EXACT_ALARM") {
+            // 仅时段开始闹钟需要重调度到明天
+            ExactAlarmScheduler.rescheduleAlarmForTomorrow(context, periodIndex)
+            println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
+        }
 
         // 使用 goAsync 让 BroadcastReceiver 可以执行异步操作
         val pendingResult = goAsync()
@@ -103,6 +107,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
                 if (blocked) {
                     DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                     return
                 }
                 println("[AlarmReceiver] 手动模式 - 需要提醒！触发闹钟服务")
@@ -116,9 +121,11 @@ class AlarmReceiver : BroadcastReceiver() {
                     prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
                     prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
                 }
+                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
             } else {
                 println("[AlarmReceiver] 手动模式 - 已完成打卡，无需提醒")
                 DiagnosticsStore.recordAlarmDecision("手动模式：已完成 -> 不提醒")
+                ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
             }
             return
         }
@@ -158,6 +165,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
                     if (blocked) {
                         DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                         return
                     }
                     println("[AlarmReceiver] 需要提醒！触发闹钟服务")
@@ -171,9 +179,11 @@ class AlarmReceiver : BroadcastReceiver() {
                         prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
                         prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
                     }
+                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 } else {
                     println("[AlarmReceiver] 已完成打卡，无需提醒")
                     DiagnosticsStore.recordAlarmDecision("自动模式：已完成 -> 不提醒")
+                    ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
                 }
             },
             onFailure = { e ->
@@ -189,6 +199,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
                     if (blocked) {
                         DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                         return
                     }
                     println("[AlarmReceiver] 基于缓存判断需要提醒")
@@ -202,6 +213,9 @@ class AlarmReceiver : BroadcastReceiver() {
                         prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
                         prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
                     }
+                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
+                } else {
+                    ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
                 }
             }
         )

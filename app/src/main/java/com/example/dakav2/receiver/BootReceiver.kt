@@ -34,8 +34,10 @@ class BootReceiver : BroadcastReceiver() {
             DakaAccountHelper.addAccount(context)
             println("[BootReceiver] 账号同步已设置")
 
-            // 调度精确闹钟（不依赖 DataStore，不会 ANR）
+            // 调度精确闹钟
             if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
+                // 初始化缓存以确保同步读取可用
+                com.example.dakav2.data.SettingsCache.init(context)
                 ExactAlarmScheduler.scheduleAllAlarms(context)
                 ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
                 println("[BootReceiver] 精确闹钟已调度")

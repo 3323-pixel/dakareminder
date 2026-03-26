@@ -274,15 +274,9 @@ object ExactAlarmScheduler {
         alarmManager: AlarmManager,
         periods: List<SignChecker.TimePeriod>
     ) {
-        // Bug #3 fix: check if guardian is enabled before scheduling
-        val guardianEnabled = try {
-            val settingsRepository = com.example.dakav2.data.SettingsRepository(context)
-            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                settingsRepository.guardianEnabled.first()
-            }
-        } catch (e: Exception) {
-            false
-        }
+        // 使用同步缓存读取，避免调度逻辑中使用 runBlocking 导致 ANR
+        com.example.dakav2.data.SettingsCache.init(context)
+        val guardianEnabled = com.example.dakav2.data.SettingsCache.isGuardianEnabled()
         if (!guardianEnabled) {
             println("[ExactAlarmScheduler] 家属通知未启用，跳过调度家属闹钟")
             return
@@ -414,52 +408,25 @@ object ExactAlarmScheduler {
     fun cancelAllAlarms(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // 取消所有可能的 requestCode（最多 10 个）
-        (0 until 10).forEach { idx ->
-            val requestCode = REQUEST_CODE_BASE + idx
-            val intent = Intent(context, AlarmReceiver::class.java).apply {
-                action = "com.example.daka.EXACT_ALARM"
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.cancel(pendingIntent)
+        // 扩大取消范围（0-100），确保即便索引发生位移也能彻底取消旧闹钟
+        (0 until 100).forEach { idx ->
+            // 取消常规提醒
+            val intent1 = Intent(context, AlarmReceiver::class.java).apply { action = "com.example.daka.EXACT_ALARM" }
+            val pi1 = PendingIntent.getBroadcast(context, REQUEST_CODE_BASE + idx, intent1, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            alarmManager.cancel(pi1)
+
+            // 取消补提醒
+            val intent2 = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_FOLLOW_UP_ALARM }
+            val pi2 = PendingIntent.getBroadcast(context, FOLLOW_UP_REQUEST_CODE_BASE + idx, intent2, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            alarmManager.cancel(pi2)
+
+            // 取消家属通知
+            val intent3 = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_GUARDIAN_CHECK }
+            val pi3 = PendingIntent.getBroadcast(context, GUARDIAN_REQUEST_CODE_BASE + idx, intent3, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            alarmManager.cancel(pi3)
         }
 
-        // 取消所有时段内补提醒闹钟
-        (0 until 10).forEach { idx ->
-            val requestCode = FOLLOW_UP_REQUEST_CODE_BASE + idx
-            val intent = Intent(context, AlarmReceiver::class.java).apply {
-                action = ACTION_FOLLOW_UP_ALARM
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.cancel(pendingIntent)
-        }
-
-        // 取消所有家属通知闹钟
-        (0 until 10).forEach { idx ->
-            val requestCode = GUARDIAN_REQUEST_CODE_BASE + idx
-            val intent = Intent(context, AlarmReceiver::class.java).apply {
-                action = ACTION_GUARDIAN_CHECK
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.cancel(pendingIntent)
-        }
-
-        println("[ExactAlarmScheduler] 已取消所有精确闹钟")
+        println("[ExactAlarmScheduler] 已全量取消旧闹钟 (0-100)")
     }
 
     /**
@@ -487,15 +454,11 @@ object ExactAlarmScheduler {
     }
 
     private fun getCheckIntervalMinutes(context: Context): Int {
-        return try {
-            runBlocking {
-                val minutes = SettingsRepository(context).checkIntervalMinutes.first()
-                if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
-            }
-        } catch (e: Exception) {
-            AppConstants.CHECK_INTERVAL_MINUTES
-        }
+        com.example.dakav2.data.SettingsCache.init(context)
+        val minutes = com.example.dakav2.data.SettingsCache.getCheckIntervalMinutes()
+        return if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
     }
+
 
     private fun getRequestCode(periodIndex: Int): Int? {
         return REQUEST_CODE_BASE + periodIndex

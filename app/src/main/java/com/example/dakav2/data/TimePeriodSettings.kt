@@ -1,6 +1,7 @@
 package com.example.dakav2.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,8 +18,11 @@ class TimePeriodSettings(private val context: Context) {
 
     /**
      * 时段配置数据类
+     * @param stableId 稳定唯一标识，用于打卡状态绑定，不因重排/删除而改变
+     * @param index 显示排序索引，可随重排改变
      */
     data class PeriodConfig(
+        val stableId: String,
         val index: Int,
         val name: String,
         val startHour: Int,
@@ -29,12 +33,24 @@ class TimePeriodSettings(private val context: Context) {
         fun getStartTime(): String = String.format("%02d:%02d", startHour, startMinute)
         fun getEndTime(): String = String.format("%02d:%02d", endHour, endMinute)
         fun getTimeRange(): String = "${getStartTime()}-${getEndTime()}"
+
+        /**
+         * 生成基于时间的稳定ID（用于兼容旧数据）
+         */
+        fun generateTimeBasedId(): String = "period_${startHour}_${startMinute}_${endHour}_${endMinute}"
+
+        companion object {
+            fun generateNewId(): String = java.util.UUID.randomUUID().toString()
+        }
     }
 
     companion object {
         const val MAX_PERIODS = 5
         private val PERIOD_COUNT = intPreferencesKey("period_count")
+        private val PERIOD_IDS_MIGRATED = booleanPreferencesKey("period_ids_migrated")
+
         // 时段0（早上）
+        private val PERIOD_0_STABLE_ID = stringPreferencesKey("period_0_stable_id")
         private val PERIOD_0_START_HOUR = intPreferencesKey("period_0_start_hour")
         private val PERIOD_0_START_MINUTE = intPreferencesKey("period_0_start_minute")
         private val PERIOD_0_END_HOUR = intPreferencesKey("period_0_end_hour")
@@ -42,6 +58,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_0_NAME = stringPreferencesKey("period_0_name")
 
         // 时段1（下午）
+        private val PERIOD_1_STABLE_ID = stringPreferencesKey("period_1_stable_id")
         private val PERIOD_1_START_HOUR = intPreferencesKey("period_1_start_hour")
         private val PERIOD_1_START_MINUTE = intPreferencesKey("period_1_start_minute")
         private val PERIOD_1_END_HOUR = intPreferencesKey("period_1_end_hour")
@@ -49,6 +66,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_1_NAME = stringPreferencesKey("period_1_name")
 
         // 时段2（晚上）
+        private val PERIOD_2_STABLE_ID = stringPreferencesKey("period_2_stable_id")
         private val PERIOD_2_START_HOUR = intPreferencesKey("period_2_start_hour")
         private val PERIOD_2_START_MINUTE = intPreferencesKey("period_2_start_minute")
         private val PERIOD_2_END_HOUR = intPreferencesKey("period_2_end_hour")
@@ -56,6 +74,7 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_2_NAME = stringPreferencesKey("period_2_name")
 
         // 时段3
+        private val PERIOD_3_STABLE_ID = stringPreferencesKey("period_3_stable_id")
         private val PERIOD_3_START_HOUR = intPreferencesKey("period_3_start_hour")
         private val PERIOD_3_START_MINUTE = intPreferencesKey("period_3_start_minute")
         private val PERIOD_3_END_HOUR = intPreferencesKey("period_3_end_hour")
@@ -63,15 +82,17 @@ class TimePeriodSettings(private val context: Context) {
         private val PERIOD_3_NAME = stringPreferencesKey("period_3_name")
 
         // 时段4
+        private val PERIOD_4_STABLE_ID = stringPreferencesKey("period_4_stable_id")
         private val PERIOD_4_START_HOUR = intPreferencesKey("period_4_start_hour")
         private val PERIOD_4_START_MINUTE = intPreferencesKey("period_4_start_minute")
         private val PERIOD_4_END_HOUR = intPreferencesKey("period_4_end_hour")
         private val PERIOD_4_END_MINUTE = intPreferencesKey("period_4_end_minute")
         private val PERIOD_4_NAME = stringPreferencesKey("period_4_name")
 
-        // 默认时间段
+        // 默认时间段（使用基于时间的稳定ID，确保跨版本兼容）
         val DEFAULT_PERIODS = listOf(
             PeriodConfig(
+                stableId = "period_9_30_11_0",
                 index = 0,
                 name = "早上",
                 startHour = 9,
@@ -80,6 +101,7 @@ class TimePeriodSettings(private val context: Context) {
                 endMinute = 0
             ),
             PeriodConfig(
+                stableId = "period_14_20_17_0",
                 index = 1,
                 name = "下午",
                 startHour = 14,
@@ -88,6 +110,7 @@ class TimePeriodSettings(private val context: Context) {
                 endMinute = 0
             ),
             PeriodConfig(
+                stableId = "period_20_20_23_0",
                 index = 2,
                 name = "晚上",
                 startHour = 20,
@@ -231,13 +254,18 @@ class TimePeriodSettings(private val context: Context) {
     suspend fun createNewPeriodConfig(): PeriodConfig? {
         val periods = getAllPeriods()
         val slot = findFirstAvailableSlot(periods) ?: return null
+        val startHour = slot.first / 60
+        val startMinute = slot.first % 60
+        val endHour = slot.second / 60
+        val endMinute = slot.second % 60
         return PeriodConfig(
+            stableId = PeriodConfig.generateNewId(),
             index = getPeriodCount(),
             name = "自定义",
-            startHour = slot.first / 60,
-            startMinute = slot.first % 60,
-            endHour = slot.second / 60,
-            endMinute = slot.second % 60
+            startHour = startHour,
+            startMinute = startMinute,
+            endHour = endHour,
+            endMinute = endMinute
         )
     }
 
@@ -248,15 +276,75 @@ class TimePeriodSettings(private val context: Context) {
         }
     }
 
+    /**
+     * 删除指定时段
+     * 注意：使用 stableId 后，不再重排其他时段的索引，避免打卡状态错位
+     */
     suspend fun removePeriodAndReindex(targetIndex: Int) {
-        val current = getAllPeriods().filter { it.index != targetIndex }
-            .sortedWith(compareBy<PeriodConfig> { it.startHour }.thenBy { it.startMinute })
+        val current = getAllPeriods()
+        val remaining = current.filter { it.index != targetIndex }
+
+        // 只更新 count，不重排索引
         context.dataStore.edit { prefs ->
-            prefs[PERIOD_COUNT] = current.size
+            prefs[PERIOD_COUNT] = remaining.size
         }
-        clearAllPeriodKeys()
-        current.forEachIndexed { newIndex, period ->
-            savePeriod(period.copy(index = newIndex))
+
+        // 清空被删除时段的数据（可选：保留以支持恢复）
+        clearPeriodKeys(targetIndex)
+
+        // 重新保存剩余时段（保持原有 index 不变）
+        remaining.forEach { period ->
+            savePeriod(period)
+        }
+    }
+
+    /**
+     * 清空指定索引的时段数据
+     */
+    private suspend fun clearPeriodKeys(index: Int) {
+        context.dataStore.edit { prefs ->
+            when (index) {
+                0 -> {
+                    prefs.remove(PERIOD_0_STABLE_ID)
+                    prefs.remove(PERIOD_0_NAME)
+                    prefs.remove(PERIOD_0_START_HOUR)
+                    prefs.remove(PERIOD_0_START_MINUTE)
+                    prefs.remove(PERIOD_0_END_HOUR)
+                    prefs.remove(PERIOD_0_END_MINUTE)
+                }
+                1 -> {
+                    prefs.remove(PERIOD_1_STABLE_ID)
+                    prefs.remove(PERIOD_1_NAME)
+                    prefs.remove(PERIOD_1_START_HOUR)
+                    prefs.remove(PERIOD_1_START_MINUTE)
+                    prefs.remove(PERIOD_1_END_HOUR)
+                    prefs.remove(PERIOD_1_END_MINUTE)
+                }
+                2 -> {
+                    prefs.remove(PERIOD_2_STABLE_ID)
+                    prefs.remove(PERIOD_2_NAME)
+                    prefs.remove(PERIOD_2_START_HOUR)
+                    prefs.remove(PERIOD_2_START_MINUTE)
+                    prefs.remove(PERIOD_2_END_HOUR)
+                    prefs.remove(PERIOD_2_END_MINUTE)
+                }
+                3 -> {
+                    prefs.remove(PERIOD_3_STABLE_ID)
+                    prefs.remove(PERIOD_3_NAME)
+                    prefs.remove(PERIOD_3_START_HOUR)
+                    prefs.remove(PERIOD_3_START_MINUTE)
+                    prefs.remove(PERIOD_3_END_HOUR)
+                    prefs.remove(PERIOD_3_END_MINUTE)
+                }
+                4 -> {
+                    prefs.remove(PERIOD_4_STABLE_ID)
+                    prefs.remove(PERIOD_4_NAME)
+                    prefs.remove(PERIOD_4_START_HOUR)
+                    prefs.remove(PERIOD_4_START_MINUTE)
+                    prefs.remove(PERIOD_4_END_HOUR)
+                    prefs.remove(PERIOD_4_END_MINUTE)
+                }
+            }
         }
     }
 
@@ -265,6 +353,7 @@ class TimePeriodSettings(private val context: Context) {
             for (i in 0 until MAX_PERIODS) {
                 when (i) {
                     0 -> {
+                        prefs.remove(PERIOD_0_STABLE_ID)
                         prefs.remove(PERIOD_0_NAME)
                         prefs.remove(PERIOD_0_START_HOUR)
                         prefs.remove(PERIOD_0_START_MINUTE)
@@ -272,6 +361,7 @@ class TimePeriodSettings(private val context: Context) {
                         prefs.remove(PERIOD_0_END_MINUTE)
                     }
                     1 -> {
+                        prefs.remove(PERIOD_1_STABLE_ID)
                         prefs.remove(PERIOD_1_NAME)
                         prefs.remove(PERIOD_1_START_HOUR)
                         prefs.remove(PERIOD_1_START_MINUTE)
@@ -279,6 +369,7 @@ class TimePeriodSettings(private val context: Context) {
                         prefs.remove(PERIOD_1_END_MINUTE)
                     }
                     2 -> {
+                        prefs.remove(PERIOD_2_STABLE_ID)
                         prefs.remove(PERIOD_2_NAME)
                         prefs.remove(PERIOD_2_START_HOUR)
                         prefs.remove(PERIOD_2_START_MINUTE)
@@ -286,6 +377,7 @@ class TimePeriodSettings(private val context: Context) {
                         prefs.remove(PERIOD_2_END_MINUTE)
                     }
                     3 -> {
+                        prefs.remove(PERIOD_3_STABLE_ID)
                         prefs.remove(PERIOD_3_NAME)
                         prefs.remove(PERIOD_3_START_HOUR)
                         prefs.remove(PERIOD_3_START_MINUTE)
@@ -293,6 +385,7 @@ class TimePeriodSettings(private val context: Context) {
                         prefs.remove(PERIOD_3_END_MINUTE)
                     }
                     4 -> {
+                        prefs.remove(PERIOD_4_STABLE_ID)
                         prefs.remove(PERIOD_4_NAME)
                         prefs.remove(PERIOD_4_START_HOUR)
                         prefs.remove(PERIOD_4_START_MINUTE)
@@ -302,6 +395,13 @@ class TimePeriodSettings(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * 通过 stableId 查找时段
+     */
+    suspend fun findPeriodByStableId(stableId: String): PeriodConfig? {
+        return getAllPeriods().find { it.stableId == stableId }
     }
 
     private fun getPeriodConfig(index: Int, prefs: androidx.datastore.preferences.core.Preferences): PeriodConfig? {

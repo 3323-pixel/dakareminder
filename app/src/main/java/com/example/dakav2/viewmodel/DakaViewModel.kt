@@ -277,6 +277,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             val periodConfig = uiPeriods.firstOrNull { it.index == periodIndex }
             val period = if (periodConfig != null) {
                 SignChecker.TimePeriod(
+                    stableId = periodConfig.stableId,
                     name = periodConfig.name,
                     startHour = periodConfig.startHour,
                     startMinute = periodConfig.startMinute,
@@ -463,7 +464,8 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             timePeriodSettings.removePeriodAndReindex(period.index)
             loadTimePeriods()
             ExactAlarmScheduler.scheduleAllAlarms(context)
-            manualSignManager.resetNow()
+            // 使用 stableId 后，删除时段不再重置所有打卡状态
+            // 只清理与该 stableId 相关的缓存即可
             SignCacheManager.clearForPeriodChange()
             loadManualSignRecords()
         }

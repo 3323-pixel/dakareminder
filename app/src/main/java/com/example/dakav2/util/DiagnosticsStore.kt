@@ -32,6 +32,7 @@ object DiagnosticsStore {
     private const val KEY_FULL_SCREEN_PERMISSION = "full_screen_permission"
     private const val KEY_OVERLAY_PERMISSION = "overlay_permission"
     private const val KEY_CAPABILITY_STATUS = "capability_status"
+    private const val KEY_FOLLOW_UP_SCHEDULE = "follow_up_schedule"
 
     private lateinit var prefs: SharedPreferences
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -146,6 +147,10 @@ object DiagnosticsStore {
         prefs.edit().putString(KEY_CAPABILITY_STATUS, "${nowString()} · $note").apply()
     }
 
+    fun recordFollowUpSchedule(note: String) {
+        prefs.edit().putString(KEY_FOLLOW_UP_SCHEDULE, "${nowString()} · $note").apply()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -174,7 +179,8 @@ object DiagnosticsStore {
         val tempReminderFire: String,
         val fullScreenPermission: String,
         val overlayPermission: String,
-        val capabilityStatus: String
+        val capabilityStatus: String,
+        val followUpSchedule: String
     )
 
     fun getSnapshot(): Snapshot {
@@ -202,6 +208,7 @@ object DiagnosticsStore {
         val fullScreenPermission = prefs.getString(KEY_FULL_SCREEN_PERMISSION, "无") ?: "无"
         val overlayPermission = prefs.getString(KEY_OVERLAY_PERMISSION, "无") ?: "无"
         val capabilityStatus = prefs.getString(KEY_CAPABILITY_STATUS, "无") ?: "无"
+        val followUpSchedule = prefs.getString(KEY_FOLLOW_UP_SCHEDULE, "无") ?: "无"
 
         return Snapshot(
             alarmReceiverTime = receiverTime,
@@ -227,7 +234,8 @@ object DiagnosticsStore {
             tempReminderFire = tempReminderFire,
             fullScreenPermission = fullScreenPermission,
             overlayPermission = overlayPermission,
-            capabilityStatus = capabilityStatus
+            capabilityStatus = capabilityStatus,
+            followUpSchedule = followUpSchedule
         )
     }
 }

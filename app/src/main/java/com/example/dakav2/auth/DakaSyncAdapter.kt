@@ -137,7 +137,7 @@ class DakaSyncAdapter(
                             DiagnosticsStore.recordWorkerCheck("SyncAdapter：未完成 -> 提醒")
                             val notificationHelper = NotificationHelper(context)
                             notificationHelper.showReminder(signCount)
-                            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
+                            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "SyncAdapter")
                         } else {
                             println("[DakaSyncAdapter] 当前时段已完成，不需要提醒")
                             DiagnosticsStore.recordWorkerCheck("SyncAdapter：已完成 -> 不提醒")

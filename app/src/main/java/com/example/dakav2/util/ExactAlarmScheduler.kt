@@ -10,6 +10,9 @@ import com.example.dakav2.util.AppConstants
 import com.example.dakav2.receiver.AlarmReceiver
 import com.example.dakav2.data.SettingsCache
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -135,14 +138,19 @@ object ExactAlarmScheduler {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            DiagnosticsStore.recordFollowUpSchedule("未调度：无精确闹钟权限 period=$periodIndex")
             return false
         }
 
-        val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex } ?: return false
+        val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex } ?: run {
+            DiagnosticsStore.recordFollowUpSchedule("未调度：未找到时段 period=$periodIndex")
+            return false
+        }
         val now = LocalDateTime.now()
         val periodEnd = LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute))
         if (!now.isBefore(periodEnd)) {
             cancelFollowUpAlarm(context, periodIndex)
+            DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束 period=$periodIndex")
             return false
         }
 
@@ -150,6 +158,7 @@ object ExactAlarmScheduler {
         val nextTrigger = now.plusMinutes(intervalMinutes.toLong()).withSecond(0).withNano(0)
         if (nextTrigger.isAfter(periodEnd)) {
             cancelFollowUpAlarm(context, periodIndex)
+            DiagnosticsStore.recordFollowUpSchedule("已取消：下次补提醒超出时段 period=$periodIndex")
             return false
         }
 
@@ -182,9 +191,18 @@ object ExactAlarmScheduler {
                     pendingIntent
                 )
             }
+            CoroutineScope(Dispatchers.IO).launch {
+                ReminderStateRepository.recordNextFollowUp(
+                    context,
+                    periodIndex,
+                    triggerAtMillis
+                )
+            }
+            DiagnosticsStore.recordFollowUpSchedule("已调度：period=$periodIndex @ ${nextTrigger.toLocalTime()}")
             println("[ExactAlarmScheduler] 已调度时段内补提醒: periodIndex=$periodIndex, time=$nextTrigger")
             return true
         } catch (e: SecurityException) {
+            DiagnosticsStore.recordFollowUpSchedule("调度失败：period=$periodIndex ${e.message}")
             println("[ExactAlarmScheduler] 调度时段内补提醒失败: ${e.message}")
             return false
         }
@@ -192,6 +210,7 @@ object ExactAlarmScheduler {
 
     fun cancelFollowUpAlarm(context: Context, periodIndex: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        DiagnosticsStore.init(context)
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_FOLLOW_UP_ALARM
             putExtra("period_index", periodIndex)
@@ -203,6 +222,10 @@ object ExactAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(pendingIntent)
+        CoroutineScope(Dispatchers.IO).launch {
+            ReminderStateRepository.clearNextFollowUp(context, periodIndex)
+        }
+        DiagnosticsStore.recordFollowUpSchedule("已取消：period=$periodIndex")
     }
 
     fun scheduleFollowUpForCurrentPeriodIfNeeded(context: Context): Boolean {

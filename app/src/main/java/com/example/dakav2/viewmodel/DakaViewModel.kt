@@ -335,6 +335,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     SignCacheManager.savePeriodCompleted(record.periodIndex)
                     println("[DakaViewModel] 手动打卡已写入缓存: signCount=${record.totalCount}, period=${record.periodIndex}")
                     ReminderStateRepository.markPeriodCompleted(context, record.periodIndex)
+                    ExactAlarmScheduler.cancelFollowUpAlarm(context, record.periodIndex)
 
                     // 刷新记录
                     loadManualSignRecords()

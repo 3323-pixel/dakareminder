@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dakav2.data.ManualSignManager
+import com.example.dakav2.data.SettingsCache
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TimePeriodSettings
 import com.example.dakav2.data.TemporaryReminderStore
@@ -97,6 +98,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     minutes
                 }
+                SettingsCache.updateCheckIntervalMinutes(safeMinutes)
                 _uiState.update { it.copy(checkIntervalMinutes = safeMinutes) }
                 DakaJobService.scheduleJob(context, safeMinutes)
             }
@@ -118,6 +120,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadGuardianSettings() {
         viewModelScope.launch {
             settingsRepository.guardianEnabled.collect { enabled ->
+                SettingsCache.updateGuardianEnabled(enabled)
                 _uiState.update { it.copy(guardianEnabled = enabled) }
             }
         }

@@ -274,7 +274,6 @@ object ExactAlarmScheduler {
     ) {
         // Bug #3 fix: check if guardian is enabled before scheduling
         val guardianEnabled = try {
-            SettingsCache.refreshBlocking(context)
             SettingsCache.isGuardianEnabled()
         } catch (e: Exception) {
             false
@@ -484,7 +483,6 @@ object ExactAlarmScheduler {
 
     private fun getCheckIntervalMinutes(context: Context): Int {
         return try {
-            SettingsCache.refreshBlocking(context)
             SettingsCache.getCheckIntervalMinutes()
         } catch (e: Exception) {
             AppConstants.CHECK_INTERVAL_MINUTES

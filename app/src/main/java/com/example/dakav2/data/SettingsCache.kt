@@ -3,7 +3,6 @@ package com.example.dakav2.data
 import android.content.Context
 import com.example.dakav2.util.AppConstants
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 
 object SettingsCache {
     @Volatile private var guardianEnabled = false
@@ -16,18 +15,6 @@ object SettingsCache {
         val minutes = repository.checkIntervalMinutes.first()
         checkIntervalMinutes = minutes.coerceAtLeast(AppConstants.CHECK_INTERVAL_MINUTES)
         initialized = true
-    }
-
-    fun refreshBlocking(context: Context) {
-        runBlocking {
-            refresh(context)
-        }
-    }
-
-    fun ensureInitialized(context: Context) {
-        if (!initialized) {
-            refreshBlocking(context)
-        }
     }
 
     fun updateGuardianEnabled(enabled: Boolean) {
@@ -43,4 +30,6 @@ object SettingsCache {
     fun isGuardianEnabled(): Boolean = guardianEnabled
 
     fun getCheckIntervalMinutes(): Int = checkIntervalMinutes
+
+    fun isInitialized(): Boolean = initialized
 }

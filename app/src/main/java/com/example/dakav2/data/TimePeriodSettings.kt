@@ -164,6 +164,7 @@ class TimePeriodSettings(private val context: Context) {
         val periods = (0 until count.coerceAtMost(MAX_PERIODS)).mapNotNull { index ->
             getPeriodConfig(index, prefs)
         }.sortedWith(compareBy<PeriodConfig> { it.startHour }.thenBy { it.startMinute })
+        TimePeriodCache.update(periods)
         val summary = periods.joinToString { "${it.index}:${it.name} ${it.getTimeRange()}" }
         Log.d(logTag, "getAllPeriods: $summary")
         return periods

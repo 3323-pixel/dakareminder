@@ -1,9 +1,8 @@
 package com.example.dakav2.util
 
 import android.content.Context
+import com.example.dakav2.data.TimePeriodCache
 import com.example.dakav2.data.TimePeriodSettings
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
@@ -50,26 +49,16 @@ object SignChecker {
      * 从Context获取自定义时间段（如果有）
      */
     private fun getPeriods(context: Context?): List<TimePeriod> {
-        return if (context != null) {
-            try {
-                val settings = TimePeriodSettings(context)
-                runBlocking(Dispatchers.IO) {
-                    settings.getAllPeriods().map { config ->
-                        TimePeriod(
-                            name = config.name,
-                            startHour = config.startHour,
-                            startMinute = config.startMinute,
-                            endHour = config.endHour,
-                            endMinute = config.endMinute,
-                            signIndex = config.index
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                getDefaultPeriods()
-            }
-        } else {
-            getDefaultPeriods()
+        val configs = if (context != null) TimePeriodCache.getPeriods() else TimePeriodSettings.DEFAULT_PERIODS
+        return configs.map { config ->
+            TimePeriod(
+                name = config.name,
+                startHour = config.startHour,
+                startMinute = config.startMinute,
+                endHour = config.endHour,
+                endMinute = config.endMinute,
+                signIndex = config.index
+            )
         }
     }
 

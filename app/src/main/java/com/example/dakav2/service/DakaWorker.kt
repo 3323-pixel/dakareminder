@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import com.example.dakav2.api.DakaApi
 import com.example.dakav2.data.ManualSignManager
 import com.example.dakav2.data.SettingsRepository
+import com.example.dakav2.data.TimePeriodCache
 import com.example.dakav2.util.CurlParser
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.DiagnosticsStore
@@ -37,6 +38,7 @@ class DakaWorker(
 
         try {
             DiagnosticsStore.init(context)
+            TimePeriodCache.refresh(context)
             // 检查是否为手动模式
             val settingsRepository = SettingsRepository(context)
             val isManualMode = settingsRepository.isManualMode.first()

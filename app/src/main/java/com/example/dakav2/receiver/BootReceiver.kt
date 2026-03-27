@@ -4,8 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.dakav2.auth.DakaAccountHelper
+import com.example.dakav2.data.SettingsCache
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TemporaryReminderStore
+import com.example.dakav2.data.TimePeriodCache
 import com.example.dakav2.service.DakaJobService
 import com.example.dakav2.service.DakaWorkerScheduler
 import com.example.dakav2.service.KeepAliveService
@@ -34,19 +36,21 @@ class BootReceiver : BroadcastReceiver() {
             DakaAccountHelper.addAccount(context)
             println("[BootReceiver] 账号同步已设置")
 
-            // 调度精确闹钟（不依赖 DataStore，不会 ANR）
-            if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
-                ExactAlarmScheduler.scheduleAllAlarms(context)
-                ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
-                println("[BootReceiver] 精确闹钟已调度")
-            } else {
-                println("[BootReceiver] 没有精确闹钟权限")
-            }
-
             // Bug #7 fix: use goAsync + coroutine instead of runBlocking to avoid ANR
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
+                    TimePeriodCache.refresh(context)
+                    SettingsCache.refresh(context)
+
+                    if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
+                        ExactAlarmScheduler.scheduleAllAlarms(context)
+                        ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
+                        println("[BootReceiver] 精确闹钟已调度")
+                    } else {
+                        println("[BootReceiver] 没有精确闹钟权限")
+                    }
+
                     val intervalMinutes = SettingsRepository(context).checkIntervalMinutes.first()
                     DakaJobService.scheduleJob(context, intervalMinutes)
                     DakaWorkerScheduler.schedulePeriodicWork(context, intervalMinutes)

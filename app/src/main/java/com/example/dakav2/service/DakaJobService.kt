@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.dakav2.data.ManualSignManager
+import com.example.dakav2.data.TimePeriodCache
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.util.SignCacheManager
@@ -121,6 +122,7 @@ class DakaJobService : JobService() {
     private suspend fun doWork(): Boolean {
         try {
             DiagnosticsStore.init(applicationContext)
+            TimePeriodCache.refresh(applicationContext)
             val settingsRepository = SettingsRepository(applicationContext)
             val intervalMinutes = settingsRepository.checkIntervalMinutes.first().let { minutes ->
                 if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes

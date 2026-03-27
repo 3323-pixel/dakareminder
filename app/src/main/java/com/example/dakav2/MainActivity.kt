@@ -34,8 +34,10 @@ import androidx.compose.ui.unit.sp
 import java.time.format.DateTimeFormatter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.dakav2.auth.DakaAccountHelper
+import com.example.dakav2.data.SettingsCache
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TemporaryReminderStore
+import com.example.dakav2.data.TimePeriodCache
 import com.example.dakav2.service.DakaJobService
 import com.example.dakav2.service.KeepAliveService
 import com.example.dakav2.service.AlarmService
@@ -458,8 +460,12 @@ class MainActivity : ComponentActivity() {
     private fun scheduleExactAlarms() {
         println("[MainActivity] 调度精确闹钟")
         if (ExactAlarmScheduler.canScheduleExactAlarms(this)) {
-            ExactAlarmScheduler.scheduleAllAlarms(this)
-            println("[MainActivity] 精确闹钟已调度")
+            lifecycleScope.launch {
+                TimePeriodCache.refresh(this@MainActivity)
+                SettingsCache.refresh(this@MainActivity)
+                ExactAlarmScheduler.scheduleAllAlarms(this@MainActivity)
+                println("[MainActivity] 精确闹钟已调度")
+            }
         } else {
             println("[MainActivity] 没有精确闹钟权限，请用户授权")
             // 引导用户去设置页面授权

@@ -89,9 +89,6 @@ class MainActivity : ComponentActivity() {
         // 调度精确闹钟
         scheduleExactAlarms()
 
-        // 如果当前已经处于打卡时段，补建下一次精确补提醒
-        ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(this)
-
         // 检查悬浮窗权限
         checkOverlayPermission()
 
@@ -464,6 +461,7 @@ class MainActivity : ComponentActivity() {
                 TimePeriodCache.refresh(this@MainActivity)
                 SettingsCache.refresh(this@MainActivity)
                 ExactAlarmScheduler.scheduleAllAlarms(this@MainActivity)
+                ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(this@MainActivity)
                 println("[MainActivity] 精确闹钟已调度")
             }
         } else {

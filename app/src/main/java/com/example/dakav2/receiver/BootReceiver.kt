@@ -20,14 +20,17 @@ import kotlinx.coroutines.launch
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
-            intent.action == "android.intent.action.QUICKBOOT_POWERON") {
+        val action = intent.action
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED) {
 
-            println("[BootReceiver] 开机启动，开始初始化服务...")
+            println("[BootReceiver] 收到系统重调度广播: action=$action")
 
             // 开机后启动前台服务
             val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
-                action = KeepAliveService.ACTION_START
+                this.action = KeepAliveService.ACTION_START
             }
             context.startForegroundService(serviceIntent)
             println("[BootReceiver] 前台服务已启动")
@@ -46,7 +49,7 @@ class BootReceiver : BroadcastReceiver() {
                     if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
                         ExactAlarmScheduler.scheduleAllAlarms(context)
                         ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
-                        println("[BootReceiver] 精确闹钟已调度")
+                        println("[BootReceiver] 精确闹钟已调度/恢复")
                     } else {
                         println("[BootReceiver] 没有精确闹钟权限")
                     }

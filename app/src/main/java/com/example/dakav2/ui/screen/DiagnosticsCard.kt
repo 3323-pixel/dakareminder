@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.ExactAlarmScheduler
+import com.example.dakav2.util.ReminderStateRepository
 import com.example.dakav2.BuildConfig
 import com.example.dakav2.data.TimePeriodSettings
 import com.example.dakav2.service.DakaWorkerScheduler
@@ -39,6 +40,8 @@ fun DiagnosticsCard() {
     var periodsText by remember { mutableStateOf("无") }
     var currentTimeText by remember { mutableStateOf("无") }
     var currentPeriodText by remember { mutableStateOf("无") }
+    var activeSessionText by remember { mutableStateOf("无") }
+    var currentPeriodStateText by remember { mutableStateOf("无") }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -54,6 +57,8 @@ fun DiagnosticsCard() {
             }.ifEmpty { "无" }
             val current = SignChecker.getCurrentPeriod(now, context)
             currentPeriodText = if (current == null) "无" else "${current.signIndex}:${current.name}"
+            activeSessionText = ReminderStateRepository.getActiveSessionSummary(context)
+            currentPeriodStateText = if (current == null) "无" else ReminderStateRepository.getPeriodStateSummary(context, current.signIndex)
             kotlinx.coroutines.delay(1000)
         }
     }
@@ -84,6 +89,8 @@ fun DiagnosticsCard() {
             Text(text = "构建信息: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}", fontSize = 12.sp)
             Text(text = "当前时间: $currentTimeText", fontSize = 12.sp)
             Text(text = "当前时段: $currentPeriodText", fontSize = 12.sp)
+            Text(text = "激活会话: $activeSessionText", fontSize = 12.sp)
+            Text(text = "当前时段状态: $currentPeriodStateText", fontSize = 12.sp)
             Text(text = "时段配置: $periodsText", fontSize = 12.sp)
             Text(text = "弹窗检测: ${s?.popupResult ?: "无"}", fontSize = 12.sp)
             Text(text = "弹窗Activity: ${s?.alarmActivityTime ?: "无"}", fontSize = 12.sp)
@@ -114,6 +121,8 @@ fun DiagnosticsCard() {
                         appendLine("构建信息: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
                         appendLine("当前时间: $currentTimeText")
                         appendLine("当前时段: $currentPeriodText")
+                        appendLine("激活会话: $activeSessionText")
+                        appendLine("当前时段状态: $currentPeriodStateText")
                         appendLine("时段配置: $periodsText")
                         appendLine("弹窗检测: ${s?.popupResult ?: "无"}")
                         appendLine("弹窗Activity: ${s?.alarmActivityTime ?: "无"}")

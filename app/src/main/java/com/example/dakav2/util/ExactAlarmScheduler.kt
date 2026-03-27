@@ -9,10 +9,13 @@ import android.provider.Settings
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.receiver.AlarmReceiver
 import com.example.dakav2.data.SettingsCache
+import com.example.dakav2.data.ManualSignManager
+import com.example.dakav2.data.SettingsRepository
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -228,8 +231,28 @@ object ExactAlarmScheduler {
         DiagnosticsStore.recordFollowUpSchedule("已取消：period=$periodIndex")
     }
 
-    fun scheduleFollowUpForCurrentPeriodIfNeeded(context: Context): Boolean {
-        val currentPeriod = SignChecker.getCurrentPeriod(LocalTime.now(), context) ?: return false
+    suspend fun scheduleFollowUpForCurrentPeriodIfNeeded(context: Context): Boolean {
+        val currentPeriod = SignChecker.getCurrentPeriod(LocalTime.now(), context) ?: run {
+            DiagnosticsStore.init(context)
+            DiagnosticsStore.recordFollowUpSchedule("未补建：当前不在任何时段")
+            return false
+        }
+
+        val settingsRepository = SettingsRepository(context)
+        val isManualMode = settingsRepository.isManualMode.first()
+        val shouldSchedule = if (isManualMode) {
+            !ManualSignManager(context).isPeriodCompleted(currentPeriod.signIndex)
+        } else {
+            SignCacheManager.init(context)
+            !SignCacheManager.isPeriodCompleted(currentPeriod.signIndex)
+        }
+
+        if (!shouldSchedule) {
+            cancelFollowUpAlarm(context, currentPeriod.signIndex)
+            DiagnosticsStore.recordFollowUpSchedule("未补建：当前时段已完成 period=${currentPeriod.signIndex}")
+            return false
+        }
+
         return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
     }
 

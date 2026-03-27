@@ -203,6 +203,21 @@ object ReminderStateRepository {
         }
     }
 
+
+    suspend fun getActiveSessionSummary(context: Context): String {
+        val active = getActiveSession(context) ?: return "无"
+        return when (active.type) {
+            "PERIOD" -> "${active.type} ${active.periodKey} source=${active.source}"
+            "SCHEDULE" -> "${active.type} ${active.reminderId} source=${active.source}"
+            else -> "${active.type} source=${active.source}"
+        }
+    }
+
+    suspend fun getPeriodStateSummary(context: Context, periodIndex: Int): String {
+        val state = getPeriodState(context, periodIndex)
+        return "lastReminded=${state.lastRemindedAt}, lastDismissed=${state.lastDismissedAt}, lastCompleted=${state.lastCompletedAt}, nextFollowUp=${state.nextFollowUpAt}"
+    }
+
     suspend fun markScheduleCompleted(context: Context, reminderId: String) {
         val now = System.currentTimeMillis()
         context.reminderStateDataStore.edit { prefs ->

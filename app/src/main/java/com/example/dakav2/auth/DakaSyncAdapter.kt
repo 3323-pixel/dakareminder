@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.SyncResult
 import android.os.Bundle
 import com.example.dakav2.api.DakaApi
+import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.util.CurlParser
+import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ReminderCoordinator
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.service.NotificationHelper
 import com.example.dakav2.service.KeepAliveService
@@ -65,6 +68,8 @@ class DakaSyncAdapter(
                     return@launch
                 }
 
+                DiagnosticsStore.init(context)
+
                 // 读取缓存的打卡次数
                 val dataStore = context.syncDataStore
                 val lastSignCount = dataStore.data.first()[LAST_SIGN_COUNT_KEY] ?: 0
@@ -78,6 +83,7 @@ class DakaSyncAdapter(
 
                 if (currentPeriod == null) {
                     println("[DakaSyncAdapter] 当前不在打卡时间段内，跳过检查")
+                    DiagnosticsStore.recordWorkerCheck("SyncAdapter：不在时段 -> 跳过")
                     return@launch
                 }
 
@@ -115,15 +121,31 @@ class DakaSyncAdapter(
 
                         // 判断是否需要提醒：当前在时段内 且 该时段未完成
                         if (!isPeriodCompleted) {
+                            val intervalMinutes = SettingsRepository(context).checkIntervalMinutes.first()
+                                .coerceAtLeast(com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES)
+                            val decision = ReminderCoordinator.evaluate(
+                                context = context,
+                                source = "SyncAdapter",
+                                periodIndex = currentPeriod.signIndex,
+                                intervalMinutes = intervalMinutes
+                            )
+                            if (!decision.shouldNotify) {
+                                DiagnosticsStore.recordWorkerCheck(decision.reason)
+                                return@fold
+                            }
                             println("[DakaSyncAdapter] 需要提醒！当前时段尚未完成打卡")
+                            DiagnosticsStore.recordWorkerCheck("SyncAdapter：未完成 -> 提醒")
                             val notificationHelper = NotificationHelper(context)
                             notificationHelper.showReminder(signCount)
+                            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex)
                         } else {
                             println("[DakaSyncAdapter] 当前时段已完成，不需要提醒")
+                            DiagnosticsStore.recordWorkerCheck("SyncAdapter：已完成 -> 不提醒")
                         }
                     },
                     onFailure = { e ->
                         println("[DakaSyncAdapter] 请求失败: ${e.message}")
+                        DiagnosticsStore.recordWorkerCheck("SyncAdapter：请求失败 -> 跳过")
                     }
                 )
 

@@ -6,8 +6,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -19,7 +17,7 @@ import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.util.SignCacheManager
-import com.example.dakav2.util.ReminderGate
+import com.example.dakav2.util.ReminderCoordinator
 import kotlinx.coroutines.flow.first
 
 val Context.workerDataStore: DataStore<Preferences> by preferencesDataStore(name = "worker_cache")
@@ -31,8 +29,6 @@ class DakaWorker(
 
     companion object {
         private val LAST_SIGN_COUNT_KEY = intPreferencesKey("last_sign_count")
-        private val LAST_NOTIFIED_PERIOD_KEY = stringPreferencesKey("last_notified_period")
-        private val LAST_NOTIFIED_TIME_KEY = longPreferencesKey("last_notified_time")
     }
 
     override suspend fun doWork(): Result {
@@ -69,33 +65,6 @@ class DakaWorker(
         val manualSignManager = ManualSignManager(context)
         val records = manualSignManager.getTodayRecords()
         val currentTime = java.time.LocalTime.now()
-        val currentDate = java.time.LocalDate.now().toString()
-        val dataStore = context.jobDataStore
-        val lastNotifiedPeriod = dataStore.data.first()[LAST_NOTIFIED_PERIOD_KEY] ?: ""
-        val lastNotifiedTime = dataStore.data.first()[LAST_NOTIFIED_TIME_KEY] ?: 0L
-        val intervalMillis = AppConstants.CHECK_INTERVAL_MINUTES * 60 * 1000L
-
-        // 关闭弹窗后 2 分钟内强制锁定 + 同分钟内禁止二次弹窗
-        val nowMillisLock = System.currentTimeMillis()
-        val lockMillis = 2 * 60 * 1000L
-        val nowMinuteKey = nowMillisLock / 60000L
-        SignCacheManager.init(context)
-        val lastDismiss = SignCacheManager.getLastDismissTime()
-        val lastDismissMinute = SignCacheManager.getLastDismissMinuteKey()
-        if (lastDismissMinute > 0 && lastDismissMinute == nowMinuteKey) {
-            val remain = 60 - (java.time.Instant.ofEpochMilli(nowMillisLock).atZone(java.time.ZoneId.systemDefault()).second)
-            DiagnosticsStore.recordLockRemaining("同分钟锁定: 剩余${remain}秒")
-            println("[DakaWorker] 手动模式 - 同分钟内已关闭弹窗，跳过提醒")
-            DiagnosticsStore.recordWorkerCheck("手动模式：同分钟内锁定 -> 跳过")
-            return Result.success()
-        }
-        if (lastDismiss > 0 && (nowMillisLock - lastDismiss) < lockMillis) {
-            val remain = ((lockMillis - (nowMillisLock - lastDismiss)) / 1000).coerceAtLeast(0)
-            DiagnosticsStore.recordLockRemaining("2分钟锁定: 剩余${remain}秒")
-            println("[DakaWorker] 手动模式 - 关闭弹窗后2分钟内，跳过提醒")
-            DiagnosticsStore.recordWorkerCheck("手动模式：关闭弹窗后2分钟内 -> 跳过")
-            return Result.success()
-        }
 
         // 找到当前时段
         val currentPeriod = SignChecker.getCurrentPeriod(currentTime, context)
@@ -106,23 +75,20 @@ class DakaWorker(
             return Result.success()
         }
 
-        val currentPeriodKey = "${currentDate}_${currentPeriod.signIndex}"
-        val nowMillis = System.currentTimeMillis()
-        if (lastNotifiedPeriod == currentPeriodKey && (nowMillis - lastNotifiedTime) < intervalMillis) {
-            println("[DakaWorker] 手动模式 - ${AppConstants.CHECK_INTERVAL_MINUTES}分钟内已提醒过，跳过")
-            DiagnosticsStore.recordWorkerCheck("手动模式：${AppConstants.CHECK_INTERVAL_MINUTES}分钟内已提醒过 -> 跳过")
-            return Result.success()
-        }
-
         // 检查当前时段是否已完成
         val isPeriodCompleted = records.firstOrNull { it.periodIndex == currentPeriod.signIndex }?.completed ?: false
 
         println("[DakaWorker] 手动模式 - 当前时段: ${currentPeriod.name}, 是否完成: $isPeriodCompleted")
 
         if (!isPeriodCompleted) {
-            val (blocked, reason) = ReminderGate.shouldBlock(context, "Worker")
-            if (blocked) {
-                DiagnosticsStore.recordWorkerCheck(reason ?: "Worker锁定")
+            val decision = ReminderCoordinator.evaluate(
+                context = context,
+                source = "Worker",
+                periodIndex = currentPeriod.signIndex,
+                intervalMinutes = AppConstants.CHECK_INTERVAL_MINUTES
+            )
+            if (!decision.shouldNotify) {
+                DiagnosticsStore.recordWorkerCheck(decision.reason)
                 return Result.success()
             }
             println("[DakaWorker] 手动模式 - 需要提醒！")
@@ -132,12 +98,7 @@ class DakaWorker(
             val completedCount = records.count { it.completed }
             val notificationHelper = NotificationHelper(context)
             notificationHelper.showReminder(completedCount)
-            ReminderGate.markTriggered(context)
-
-            dataStore.edit { prefs ->
-                prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-                prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
-            }
+            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex)
         } else {
             println("[DakaWorker] 手动模式 - 当前时段已完成，不需要提醒")
             DiagnosticsStore.recordWorkerCheck("手动模式：已完成 -> 不提醒")
@@ -214,6 +175,16 @@ class DakaWorker(
 
                     // 判断是否需要提醒：当前在时段内 且 该时段未完成
                     if (!isPeriodCompleted) {
+                        val decision = ReminderCoordinator.evaluate(
+                            context = context,
+                            source = "Worker",
+                            periodIndex = currentPeriod.signIndex,
+                            intervalMinutes = AppConstants.CHECK_INTERVAL_MINUTES
+                        )
+                        if (!decision.shouldNotify) {
+                            DiagnosticsStore.recordWorkerCheck(decision.reason)
+                            return Result.success()
+                        }
                         println("[DakaWorker] 需要提醒！当前时段尚未完成打卡")
                         DiagnosticsStore.recordWorkerCheck("自动模式：未完成 -> 提醒")
 
@@ -226,6 +197,7 @@ class DakaWorker(
 
                         val notificationHelper = NotificationHelper(context)
                         notificationHelper.showReminder(completedPeriods)
+                        ReminderCoordinator.markTriggered(context, currentPeriod.signIndex)
                     } else {
                         println("[DakaWorker] 当前时段已完成，不需要提醒")
                         DiagnosticsStore.recordWorkerCheck("自动模式：已完成 -> 不提醒")

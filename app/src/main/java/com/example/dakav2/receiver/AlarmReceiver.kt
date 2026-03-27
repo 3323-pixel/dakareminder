@@ -13,11 +13,7 @@ import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.ExactAlarmScheduler
 import com.example.dakav2.util.SignCacheManager
 import com.example.dakav2.util.SignChecker
-import com.example.dakav2.util.ReminderGate
-import com.example.dakav2.service.jobDataStore
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.dakav2.util.ReminderCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,9 +24,6 @@ import kotlinx.coroutines.flow.first
  * 在打卡时间点准确触发，检查是否需要提醒
  */
 class AlarmReceiver : BroadcastReceiver() {
-
-    private val LAST_NOTIFIED_PERIOD_KEY = stringPreferencesKey("last_notified_period")
-    private val LAST_NOTIFIED_TIME_KEY = longPreferencesKey("last_notified_time")
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
@@ -95,6 +88,8 @@ class AlarmReceiver : BroadcastReceiver() {
         // 手动模式：直接检查本地记录
         val settingsRepository = SettingsRepository(context)
         val isManualMode = settingsRepository.isManualMode.first()
+        val intervalMinutes = settingsRepository.checkIntervalMinutes.first()
+            .coerceAtLeast(com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES)
         println("[AlarmReceiver] isManualMode=$isManualMode, periodIndex=$periodIndex")
         if (isManualMode) {
             val manualSignManager = ManualSignManager(context)
@@ -104,23 +99,16 @@ class AlarmReceiver : BroadcastReceiver() {
             println("[AlarmReceiver] 手动模式 - records=${records.map { "${it.periodIndex}:${it.completed}" }}")
             println("[AlarmReceiver] 手动模式 - 时段 $periodIndex 是否完成: $isPeriodCompleted")
             if (!isPeriodCompleted) {
-                val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
-                if (blocked) {
-                    DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+                if (!decision.shouldNotify) {
+                    DiagnosticsStore.recordAlarmDecision(decision.reason)
                     ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                     return
                 }
                 println("[AlarmReceiver] 手动模式 - 需要提醒！触发闹钟服务")
                 DiagnosticsStore.recordAlarmDecision("手动模式：未完成 -> 提醒")
                 AlarmService.startAlarm(context)
-                ReminderGate.markTriggered(context)
-                // 记录提醒，防止短时间内重复弹窗
-                val currentDate = java.time.LocalDate.now().toString()
-                val currentPeriodKey = "${currentDate}_${periodIndex}"
-                context.jobDataStore.edit { prefs ->
-                    prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-                    prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
-                }
+                ReminderCoordinator.markTriggered(context, periodIndex)
                 ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
             } else {
                 println("[AlarmReceiver] 手动模式 - 已完成打卡，无需提醒")
@@ -162,23 +150,16 @@ class AlarmReceiver : BroadcastReceiver() {
                 println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
 
                 if (!isPeriodCompleted) {
-                    val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
-                    if (blocked) {
-                        DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                    val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+                    if (!decision.shouldNotify) {
+                        DiagnosticsStore.recordAlarmDecision(decision.reason)
                         ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                         return
                     }
                     println("[AlarmReceiver] 需要提醒！触发闹钟服务")
                     DiagnosticsStore.recordAlarmDecision("自动模式：未完成 -> 提醒")
                     AlarmService.startAlarm(context)
-                    ReminderGate.markTriggered(context)
-                    // 记录提醒，防止短时间内重复弹窗
-                    val currentDate = java.time.LocalDate.now().toString()
-                    val currentPeriodKey = "${currentDate}_${periodIndex}"
-                    context.jobDataStore.edit { prefs ->
-                        prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-                        prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
-                    }
+                    ReminderCoordinator.markTriggered(context, periodIndex)
                     ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 } else {
                     println("[AlarmReceiver] 已完成打卡，无需提醒")
@@ -196,23 +177,16 @@ class AlarmReceiver : BroadcastReceiver() {
                 println("[AlarmReceiver] 缓存时段完成状态: $isPeriodCompleted")
 
                 if (!isPeriodCompleted) {
-                    val (blocked, reason) = ReminderGate.shouldBlock(context, "AlarmReceiver")
-                    if (blocked) {
-                        DiagnosticsStore.recordAlarmDecision(reason ?: "AlarmReceiver锁定")
+                    val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+                    if (!decision.shouldNotify) {
+                        DiagnosticsStore.recordAlarmDecision(decision.reason)
                         ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                         return
                     }
                     println("[AlarmReceiver] 基于缓存判断需要提醒")
                     DiagnosticsStore.recordAlarmDecision("自动模式：缓存未完成 -> 提醒")
                     AlarmService.startAlarm(context)
-                    ReminderGate.markTriggered(context)
-                    // 记录提醒，防止短时间内重复弹窗
-                    val currentDate = java.time.LocalDate.now().toString()
-                    val currentPeriodKey = "${currentDate}_${periodIndex}"
-                    context.jobDataStore.edit { prefs ->
-                        prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-                        prefs[LAST_NOTIFIED_TIME_KEY] = System.currentTimeMillis()
-                    }
+                    ReminderCoordinator.markTriggered(context, periodIndex)
                     ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 } else {
                     ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)

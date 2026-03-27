@@ -36,16 +36,23 @@ data class TemporaryReminder(
     val repeatType: String = REPEAT_ONCE,
     val weeklyDays: List<Int> = emptyList(),
     val snoozeUntil: String = "",
-    val lastTriggeredAt: String = ""
+    val lastTriggeredAt: String = "",
+    val state: String = STATE_SCHEDULED
 ) {
     companion object {
         const val REPEAT_ONCE = "ONCE"
         const val REPEAT_WEEKLY = "WEEKLY"
+        const val STATE_SCHEDULED = "SCHEDULED"
+        const val STATE_ALERTING = "ALERTING"
+        const val STATE_SNOOZED = "SNOOZED"
+        const val STATE_MISSED = "MISSED"
     }
 
     fun eventDateTime(): LocalDateTime = LocalDateTime.parse(dateTime)
 
     fun isWeekly(): Boolean = repeatType == REPEAT_WEEKLY
+    fun isAlerting(): Boolean = state == STATE_ALERTING
+    fun isSnoozed(): Boolean = state == STATE_SNOOZED
 
     fun getDisplayRepeatText(): String {
         return if (!isWeekly()) {
@@ -58,10 +65,6 @@ data class TemporaryReminder(
     fun getTriggerDateTime(): LocalDateTime {
         if (snoozeUntil.isNotBlank()) return LocalDateTime.parse(snoozeUntil)
         return eventDateTime().minusMinutes(advanceMinutes.toLong())
-    }
-
-    fun isTriggerExpired(now: LocalDateTime = LocalDateTime.now()): Boolean {
-        return !isWeekly() && lastTriggeredAt.isBlank() && getTriggerDateTime().isBefore(now)
     }
 
     fun nextOccurrenceFrom(now: LocalDateTime = LocalDateTime.now()): LocalDateTime {
@@ -156,7 +159,13 @@ class TemporaryReminderStore(private val context: Context) {
     }
 
     suspend fun updateReminder(updated: TemporaryReminder) {
-        val normalized = normalizeReminder(updated)
+        val current = getAll().firstOrNull { it.id == updated.id }
+        val merged = updated.copy(
+            snoozeUntil = current?.snoozeUntil ?: updated.snoozeUntil,
+            lastTriggeredAt = current?.lastTriggeredAt ?: updated.lastTriggeredAt,
+            state = current?.state ?: updated.state
+        )
+        val normalized = normalizeReminder(merged)
         val list = getAll().map { if (it.id == updated.id) normalized else it }
         saveList(list)
         cancelReminder(updated.id)
@@ -175,7 +184,10 @@ class TemporaryReminderStore(private val context: Context) {
         val list = getAll().toMutableList()
         val index = list.indexOfFirst { it.id == id }
         if (index == -1) return
-        list[index] = list[index].copy(lastTriggeredAt = "")
+        list[index] = list[index].copy(
+            lastTriggeredAt = "",
+            state = TemporaryReminder.STATE_SCHEDULED
+        )
         saveList(list)
     }
 
@@ -186,7 +198,11 @@ class TemporaryReminderStore(private val context: Context) {
         val reminder = list[index]
         cancelReminder(id)
         if (reminder.isWeekly()) {
-            val advanced = reminder.copy(snoozeUntil = "", lastTriggeredAt = "").advanceToNextWeekly()
+            val advanced = reminder.copy(
+                snoozeUntil = "",
+                lastTriggeredAt = "",
+                state = TemporaryReminder.STATE_SCHEDULED
+            ).advanceToNextWeekly()
             list[index] = advanced
             saveList(list)
             scheduleReminder(advanced)
@@ -204,7 +220,8 @@ class TemporaryReminderStore(private val context: Context) {
         if (index == -1) return
         val reminder = list[index].copy(
             snoozeUntil = LocalDateTime.now().plusMinutes(minutes.toLong()).withSecond(0).withNano(0).toString(),
-            lastTriggeredAt = ""
+            lastTriggeredAt = "",
+            state = TemporaryReminder.STATE_SNOOZED
         )
         list[index] = reminder
         saveList(list)
@@ -219,7 +236,8 @@ class TemporaryReminderStore(private val context: Context) {
         if (index == -1) return
         val reminder = list[index].copy(
             lastTriggeredAt = LocalDateTime.now().toString(),
-            snoozeUntil = ""
+            snoozeUntil = "",
+            state = TemporaryReminder.STATE_ALERTING
         )
         list[index] = reminder
         saveList(list)
@@ -240,25 +258,41 @@ class TemporaryReminderStore(private val context: Context) {
 
     private fun normalizeAndFilter(list: List<TemporaryReminder>): List<TemporaryReminder> {
         val now = LocalDateTime.now()
-        return list.map { normalizeReminder(it, now) }.filterNot { it.isTriggerExpired(now) }.sortedBy { it.dateTime }
+        return list.map { normalizeReminder(it, now) }
+            .sortedBy { it.getTriggerDateTime() }
     }
 
     private fun normalizeReminder(reminder: TemporaryReminder, now: LocalDateTime = LocalDateTime.now()): TemporaryReminder {
-        return if (reminder.isWeekly()) {
+        val base = if (reminder.isWeekly()) {
             val normalizedDays = reminder.weeklyDays.sorted().distinct()
-            val base = reminder.copy(weeklyDays = normalizedDays)
+            val weekly = reminder.copy(weeklyDays = normalizedDays)
             when {
-                base.snoozeUntil.isNotBlank() -> base
-                base.lastTriggeredAt.isNotBlank() -> base
-                else -> base.copy(dateTime = base.nextOccurrenceFrom(now).toString())
+                weekly.isAlerting() -> weekly
+                weekly.isSnoozed() -> weekly
+                else -> weekly.copy(
+                    dateTime = weekly.nextOccurrenceFrom(now).toString(),
+                    state = TemporaryReminder.STATE_SCHEDULED
+                )
             }
         } else {
             reminder
+        }
+        return if (!base.isWeekly() &&
+            base.state == TemporaryReminder.STATE_SCHEDULED &&
+            base.getTriggerDateTime().isBefore(now)
+        ) {
+            base.copy(state = TemporaryReminder.STATE_MISSED)
+        } else {
+            base
         }
     }
 
     private fun scheduleReminder(reminder: TemporaryReminder) {
         DiagnosticsStore.init(context)
+        if (reminder.state == TemporaryReminder.STATE_ALERTING) {
+            DiagnosticsStore.recordTempReminderSchedule("提醒处理中，跳过重复调度: ${reminder.title}")
+            return
+        }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
             DiagnosticsStore.recordTempReminderSchedule("未授权精确闹钟，调度失败: ${reminder.title}")

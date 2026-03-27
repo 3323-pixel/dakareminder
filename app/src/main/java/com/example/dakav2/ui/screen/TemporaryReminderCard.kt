@@ -80,7 +80,14 @@ fun TemporaryReminderCard(
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(reminder.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(reminder.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        SuggestionChip(
+                                            onClick = {},
+                                            enabled = false,
+                                            label = { Text(reminderStateText(reminder), fontSize = 10.sp) }
+                                        )
+                                    }
                                     Text(
                                         "${dateTime.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))} · ${reminder.getDisplayRepeatText()} · 提前${reminder.advanceMinutes}分钟",
                                         fontSize = 12.sp,
@@ -133,6 +140,15 @@ fun TemporaryReminderCard(
             },
             onDismiss = { showDialog = false; editingReminder = null }
         )
+    }
+}
+
+private fun reminderStateText(reminder: TemporaryReminder): String {
+    return when (reminder.state) {
+        TemporaryReminder.STATE_ALERTING -> "待处理"
+        TemporaryReminder.STATE_SNOOZED -> "已稍后"
+        TemporaryReminder.STATE_MISSED -> "已错过"
+        else -> "已安排"
     }
 }
 

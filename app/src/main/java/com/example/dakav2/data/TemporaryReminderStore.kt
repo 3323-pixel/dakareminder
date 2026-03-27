@@ -46,6 +46,7 @@ data class TemporaryReminder(
         const val STATE_SCHEDULED = "SCHEDULED"
         const val STATE_ALERTING = "ALERTING"
         const val STATE_SNOOZED = "SNOOZED"
+        const val STATE_COMPLETED = "COMPLETED"
         const val STATE_MISSED = "MISSED"
     }
 
@@ -276,15 +277,37 @@ class TemporaryReminderStore(private val context: Context) {
             val normalizedDays = reminder.weeklyDays.sorted().distinct()
             val weekly = reminder.copy(weeklyDays = normalizedDays)
             when {
-                weekly.isAlerting() -> weekly
                 weekly.isSnoozed() -> weekly
+                weekly.isAlerting() -> {
+                    val lastTriggered = weekly.lastTriggeredAt.takeIf { it.isNotBlank() }?.let(LocalDateTime::parse)
+                    if (lastTriggered != null && lastTriggered.plusMinutes(5).isBefore(now)) {
+                        weekly.copy(
+                            dateTime = weekly.nextOccurrenceFrom(now).toString(),
+                            lastTriggeredAt = "",
+                            state = TemporaryReminder.STATE_SCHEDULED
+                        )
+                    } else {
+                        weekly
+                    }
+                }
                 else -> weekly.copy(
                     dateTime = weekly.nextOccurrenceFrom(now).toString(),
                     state = TemporaryReminder.STATE_SCHEDULED
                 )
             }
         } else {
-            reminder
+            when (reminder.state) {
+                TemporaryReminder.STATE_ALERTING -> {
+                    val lastTriggered = reminder.lastTriggeredAt.takeIf { it.isNotBlank() }?.let(LocalDateTime::parse)
+                    if (lastTriggered != null && lastTriggered.plusMinutes(5).isBefore(now)) {
+                        reminder.copy(state = TemporaryReminder.STATE_MISSED)
+                    } else {
+                        reminder
+                    }
+                }
+                TemporaryReminder.STATE_COMPLETED -> reminder
+                else -> reminder
+            }
         }
         return if (!base.isWeekly() &&
             base.state == TemporaryReminder.STATE_SCHEDULED &&

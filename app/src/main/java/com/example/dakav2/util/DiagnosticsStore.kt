@@ -29,6 +29,9 @@ object DiagnosticsStore {
     private const val KEY_LOCK_REMAINING = "lock_remaining"
     private const val KEY_TEMP_REMINDER_SCHEDULE = "temp_reminder_schedule"
     private const val KEY_TEMP_REMINDER_FIRE = "temp_reminder_fire"
+    private const val KEY_FULL_SCREEN_PERMISSION = "full_screen_permission"
+    private const val KEY_OVERLAY_PERMISSION = "overlay_permission"
+    private const val KEY_CAPABILITY_STATUS = "capability_status"
 
     private lateinit var prefs: SharedPreferences
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -131,6 +134,18 @@ object DiagnosticsStore {
             .apply()
     }
 
+    fun recordFullScreenPermission(note: String) {
+        prefs.edit().putString(KEY_FULL_SCREEN_PERMISSION, "${nowString()} · $note").apply()
+    }
+
+    fun recordOverlayPermission(note: String) {
+        prefs.edit().putString(KEY_OVERLAY_PERMISSION, "${nowString()} · $note").apply()
+    }
+
+    fun recordCapabilityStatus(note: String) {
+        prefs.edit().putString(KEY_CAPABILITY_STATUS, "${nowString()} · $note").apply()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -156,7 +171,10 @@ object DiagnosticsStore {
         val alarmDismissTime: String,
         val lockRemaining: String,
         val tempReminderSchedule: String,
-        val tempReminderFire: String
+        val tempReminderFire: String,
+        val fullScreenPermission: String,
+        val overlayPermission: String,
+        val capabilityStatus: String
     )
 
     fun getSnapshot(): Snapshot {
@@ -181,6 +199,9 @@ object DiagnosticsStore {
         val lockRemaining = prefs.getString(KEY_LOCK_REMAINING, "无") ?: "无"
         val tempReminderSchedule = prefs.getString(KEY_TEMP_REMINDER_SCHEDULE, "无") ?: "无"
         val tempReminderFire = prefs.getString(KEY_TEMP_REMINDER_FIRE, "无") ?: "无"
+        val fullScreenPermission = prefs.getString(KEY_FULL_SCREEN_PERMISSION, "无") ?: "无"
+        val overlayPermission = prefs.getString(KEY_OVERLAY_PERMISSION, "无") ?: "无"
+        val capabilityStatus = prefs.getString(KEY_CAPABILITY_STATUS, "无") ?: "无"
 
         return Snapshot(
             alarmReceiverTime = receiverTime,
@@ -203,7 +224,10 @@ object DiagnosticsStore {
             alarmDismissTime = alarmDismissTime,
             lockRemaining = lockRemaining,
             tempReminderSchedule = tempReminderSchedule,
-            tempReminderFire = tempReminderFire
+            tempReminderFire = tempReminderFire,
+            fullScreenPermission = fullScreenPermission,
+            overlayPermission = overlayPermission,
+            capabilityStatus = capabilityStatus
         )
     }
 }

@@ -52,6 +52,7 @@ import com.example.dakav2.ui.theme.DakaTheme
 import com.example.dakav2.viewmodel.DakaViewModel
 import com.example.dakav2.util.ExactAlarmScheduler
 import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ReminderCapability
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.ReminderCountdown
 import java.time.LocalTime
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         println("========================================")
         enableEdgeToEdge()
         DiagnosticsStore.init(this)
+        recordCapabilitySnapshot()
 
         // 请求通知权限
         requestNotificationPermission()
@@ -438,14 +440,18 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 34) {
             val notificationManager = getSystemService(NotificationManager::class.java)
             if (!notificationManager.canUseFullScreenIntent()) {
+                DiagnosticsStore.recordFullScreenPermission("未授权")
                 println("[MainActivity] 未开启全屏通知权限，跳转设置")
                 val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
                     data = Uri.parse("package:$packageName")
                 }
                 startActivity(intent)
             } else {
+                DiagnosticsStore.recordFullScreenPermission("已授权")
                 println("[MainActivity] 已开启全屏通知权限")
             }
+        } else {
+            DiagnosticsStore.recordFullScreenPermission("SDK<34：无需授权")
         }
     }
 
@@ -476,11 +482,19 @@ class MainActivity : ComponentActivity() {
     private fun checkOverlayPermission() {
         println("[MainActivity] 检查悬浮窗权限")
         if (!AlarmService.canDrawOverlays(this)) {
+            DiagnosticsStore.recordOverlayPermission("未授权")
             println("[MainActivity] 没有悬浮窗权限，请用户授权")
             // 引导用户去设置页面授权
             startActivity(AlarmService.getOverlayPermissionIntent(this))
         } else {
+            DiagnosticsStore.recordOverlayPermission("已授权")
             println("[MainActivity] 已有悬浮窗权限")
         }
+        recordCapabilitySnapshot()
+    }
+
+    private fun recordCapabilitySnapshot() {
+        val snapshot = ReminderCapability.detect(this)
+        DiagnosticsStore.recordCapabilityStatus(snapshot.summary)
     }
 }

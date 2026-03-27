@@ -403,6 +403,7 @@ fun EditPeriodDialog(
                             }
 
                             val newConfig = TimePeriodSettings.PeriodConfig(
+                                stableId = period.stableId,
                                 index = period.index,
                                 name = name,
                                 startHour = startHour,

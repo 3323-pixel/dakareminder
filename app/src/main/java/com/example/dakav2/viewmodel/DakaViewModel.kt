@@ -452,7 +452,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             timePeriodSettings.savePeriod(config)
             loadTimePeriods()
             _uiState.update { it.copy(editingPeriod = config) }
-            manualSignManager.resetNow()
             SignCacheManager.clearForPeriodChange()
             loadManualSignRecords()
         }
@@ -463,7 +462,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             timePeriodSettings.removePeriodAndReindex(period.index)
             loadTimePeriods()
             ExactAlarmScheduler.scheduleAllAlarms(context)
-            manualSignManager.resetNow()
             SignCacheManager.clearForPeriodChange()
             loadManualSignRecords()
         }

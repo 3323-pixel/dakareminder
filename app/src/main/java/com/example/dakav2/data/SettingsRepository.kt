@@ -75,12 +75,14 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[CHECK_INTERVAL_MINUTES_KEY] = minutes
         }
+        SettingsCache.updateCheckIntervalMinutes(minutes)
     }
 
     suspend fun setGuardianEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[GUARDIAN_ENABLED_KEY] = enabled
         }
+        SettingsCache.updateGuardianEnabled(enabled)
     }
 
     suspend fun saveGuardianSendKey(key: String) {

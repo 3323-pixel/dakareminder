@@ -8,9 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.receiver.AlarmReceiver
-import com.example.dakav2.data.SettingsRepository
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import com.example.dakav2.data.SettingsCache
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -276,10 +274,8 @@ object ExactAlarmScheduler {
     ) {
         // Bug #3 fix: check if guardian is enabled before scheduling
         val guardianEnabled = try {
-            val settingsRepository = com.example.dakav2.data.SettingsRepository(context)
-            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                settingsRepository.guardianEnabled.first()
-            }
+            SettingsCache.refreshBlocking(context)
+            SettingsCache.isGuardianEnabled()
         } catch (e: Exception) {
             false
         }
@@ -488,10 +484,8 @@ object ExactAlarmScheduler {
 
     private fun getCheckIntervalMinutes(context: Context): Int {
         return try {
-            runBlocking {
-                val minutes = SettingsRepository(context).checkIntervalMinutes.first()
-                if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
-            }
+            SettingsCache.refreshBlocking(context)
+            SettingsCache.getCheckIntervalMinutes()
         } catch (e: Exception) {
             AppConstants.CHECK_INTERVAL_MINUTES
         }

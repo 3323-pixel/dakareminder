@@ -15,6 +15,7 @@ object SignChecker {
 
     // 时间段定义
     data class TimePeriod(
+        val stableId: String,
         val name: String,
         val startHour: Int,
         val startMinute: Int,
@@ -35,6 +36,7 @@ object SignChecker {
     private fun getDefaultPeriods(): List<TimePeriod> {
         return TimePeriodSettings.DEFAULT_PERIODS.map { config ->
             TimePeriod(
+                stableId = config.stableId,
                 name = config.name,
                 startHour = config.startHour,
                 startMinute = config.startMinute,
@@ -52,6 +54,7 @@ object SignChecker {
         val configs = if (context != null) TimePeriodCache.getPeriods() else TimePeriodSettings.DEFAULT_PERIODS
         return configs.map { config ->
             TimePeriod(
+                stableId = config.stableId,
                 name = config.name,
                 startHour = config.startHour,
                 startMinute = config.startMinute,

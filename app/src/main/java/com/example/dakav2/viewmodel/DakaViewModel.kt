@@ -280,6 +280,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             val periodConfig = uiPeriods.firstOrNull { it.index == periodIndex }
             val period = if (periodConfig != null) {
                 SignChecker.TimePeriod(
+                    stableId = periodConfig.stableId,
                     name = periodConfig.name,
                     startHour = periodConfig.startHour,
                     startMinute = periodConfig.startMinute,

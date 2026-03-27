@@ -94,7 +94,10 @@ class AlarmReceiver : BroadcastReceiver() {
         if (isManualMode) {
             val manualSignManager = ManualSignManager(context)
             val records = manualSignManager.getTodayRecords()
-            val isPeriodCompleted = records.firstOrNull { it.periodIndex == periodIndex }?.completed ?: false
+            val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+            val isPeriodCompleted = records.firstOrNull {
+                it.periodStableId == targetPeriod?.stableId
+            }?.completed ?: false
 
             println("[AlarmReceiver] 手动模式 - records=${records.map { "${it.periodIndex}:${it.completed}" }}")
             println("[AlarmReceiver] 手动模式 - 时段 $periodIndex 是否完成: $isPeriodCompleted")
@@ -219,7 +222,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val isPeriodCompleted = if (isManualMode) {
             val manualSignManager = ManualSignManager(context)
             val records = manualSignManager.getTodayRecords()
-            records.firstOrNull { it.periodIndex == periodIndex }?.completed ?: false
+            val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+            records.firstOrNull { it.periodStableId == targetPeriod?.stableId }?.completed ?: false
         } else {
             // 自动模式：尝试网络检查，失败则用缓存
             val curlCommand = CurlParser.readCurl(context)

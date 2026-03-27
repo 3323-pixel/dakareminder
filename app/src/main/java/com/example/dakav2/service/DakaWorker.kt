@@ -78,7 +78,7 @@ class DakaWorker(
         }
 
         // 检查当前时段是否已完成
-        val isPeriodCompleted = records.firstOrNull { it.periodIndex == currentPeriod.signIndex }?.completed ?: false
+        val isPeriodCompleted = records.firstOrNull { it.periodStableId == currentPeriod.stableId }?.completed ?: false
 
         println("[DakaWorker] 手动模式 - 当前时段: ${currentPeriod.name}, 是否完成: $isPeriodCompleted")
 

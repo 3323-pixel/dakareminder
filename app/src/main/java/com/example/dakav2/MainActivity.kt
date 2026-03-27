@@ -292,6 +292,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val effectivePeriods = displayPeriods.map { config ->
                                                     SignChecker.TimePeriod(
+                                                        stableId = config.stableId,
                                                         name = config.name,
                                                         startHour = config.startHour,
                                                         startMinute = config.startMinute,

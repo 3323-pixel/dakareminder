@@ -164,7 +164,7 @@ class DakaJobService : JobService() {
             return true
         }
 
-        val isPeriodCompleted = records.firstOrNull { it.periodIndex == currentPeriod.signIndex }?.completed ?: false
+        val isPeriodCompleted = records.firstOrNull { it.periodStableId == currentPeriod.stableId }?.completed ?: false
         println("[DakaJobService] 手动模式 - 时段 ${currentPeriod.name} 是否完成: $isPeriodCompleted")
 
         // 更新缓存（便于排查）

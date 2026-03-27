@@ -184,7 +184,7 @@ class DakaJobService : JobService() {
             DiagnosticsStore.recordJobCheck("手动模式：未完成 -> 提醒")
             val notificationHelper = NotificationHelper(applicationContext)
             notificationHelper.showReminder(completedCount)
-            ReminderCoordinator.markTriggered(applicationContext, currentPeriod.signIndex)
+            ReminderCoordinator.markTriggered(applicationContext, currentPeriod.signIndex, "Job")
             println("[DakaJobService] 手动模式 - 已记录提醒时段: ${currentDate}_${currentPeriod.signIndex}")
         } else {
             println("[DakaJobService] 手动模式 - 当前时段已完成，不需要提醒")

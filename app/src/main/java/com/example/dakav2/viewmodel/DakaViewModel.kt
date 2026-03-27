@@ -14,6 +14,7 @@ import com.example.dakav2.util.CurlParser
 import com.example.dakav2.util.ExactAlarmScheduler
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.util.SignCacheManager
+import com.example.dakav2.util.ReminderStateRepository
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.service.DakaJobService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -333,6 +334,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     SignCacheManager.saveSignCount(record.totalCount)
                     SignCacheManager.savePeriodCompleted(record.periodIndex)
                     println("[DakaViewModel] 手动打卡已写入缓存: signCount=${record.totalCount}, period=${record.periodIndex}")
+                    ReminderStateRepository.markPeriodCompleted(context, record.periodIndex)
 
                     // 刷新记录
                     loadManualSignRecords()

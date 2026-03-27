@@ -1,16 +1,8 @@
 package com.example.dakav2.util
 
 import android.content.Context
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.edit
-import com.example.dakav2.service.jobDataStore
-import kotlinx.coroutines.flow.first
 
 object ReminderCoordinator {
-
-    private val LAST_NOTIFIED_PERIOD_KEY = stringPreferencesKey("last_notified_period")
-    private val LAST_NOTIFIED_TIME_KEY = longPreferencesKey("last_notified_time")
 
     data class Decision(
         val shouldNotify: Boolean,
@@ -27,9 +19,9 @@ object ReminderCoordinator {
         val nowMinuteKey = nowMillis / 60000L
         val lockMillis = 2 * 60 * 1000L
 
-        SignCacheManager.init(context)
-        val lastDismiss = SignCacheManager.getLastDismissTime()
-        val lastDismissMinute = SignCacheManager.getLastDismissMinuteKey()
+        val periodState = ReminderStateRepository.getPeriodState(context, periodIndex)
+        val lastDismiss = ReminderStateRepository.getLastDismissTime(context)
+        val lastDismissMinute = ReminderStateRepository.getLastDismissMinuteKey(context)
         if (lastDismissMinute > 0 && lastDismissMinute == nowMinuteKey) {
             val remain = 60 - (java.time.Instant.ofEpochMilli(nowMillis)
                 .atZone(java.time.ZoneId.systemDefault()).second)
@@ -44,12 +36,9 @@ object ReminderCoordinator {
             return Decision(false, "${source}：$reason")
         }
 
-        val prefs = context.jobDataStore.data.first()
-        val currentPeriodKey = "${java.time.LocalDate.now()}_${periodIndex}"
-        val lastNotifiedPeriod = prefs[LAST_NOTIFIED_PERIOD_KEY] ?: ""
-        val lastNotifiedTime = prefs[LAST_NOTIFIED_TIME_KEY] ?: 0L
+        val currentPeriodKey = ReminderStateRepository.periodKey(periodIndex)
         val intervalMillis = intervalMinutes * 60 * 1000L
-        if (lastNotifiedPeriod == currentPeriodKey && (nowMillis - lastNotifiedTime) < intervalMillis) {
+        if (periodState.periodKey == currentPeriodKey && (nowMillis - periodState.lastRemindedAt) < intervalMillis) {
             return Decision(false, "${source}：${intervalMinutes}分钟内已提醒过 -> 跳过")
         }
 
@@ -61,13 +50,7 @@ object ReminderCoordinator {
         return Decision(true, "${source}：允许提醒")
     }
 
-    suspend fun markTriggered(context: Context, periodIndex: Int) {
-        val now = System.currentTimeMillis()
-        ReminderGate.markTriggered(context)
-        val currentPeriodKey = "${java.time.LocalDate.now()}_${periodIndex}"
-        context.jobDataStore.edit { prefs ->
-            prefs[LAST_NOTIFIED_PERIOD_KEY] = currentPeriodKey
-            prefs[LAST_NOTIFIED_TIME_KEY] = now
-        }
+    suspend fun markTriggered(context: Context, periodIndex: Int, source: String = "unknown") {
+        ReminderStateRepository.markPeriodTriggered(context, periodIndex, source)
     }
 }

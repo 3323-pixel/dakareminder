@@ -34,6 +34,7 @@ import com.example.dakav2.data.TemporaryReminderStore
 import com.example.dakav2.service.AlarmService
 import com.example.dakav2.ui.theme.DakaTheme
 import com.example.dakav2.util.SignCacheManager
+import com.example.dakav2.util.ReminderStateRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -100,7 +101,7 @@ class AlarmActivity : ComponentActivity() {
                         if (reminderId.isNotBlank()) {
                             lifecycleScope.launch {
                                 TemporaryReminderStore(this@AlarmActivity).completeReminder(reminderId)
-                                stopAlarmAndFinish()
+                                stopAlarmAndFinish(recordDismiss = false)
                             }
                         } else {
                             openMiniProgramAndFinish()
@@ -112,7 +113,7 @@ class AlarmActivity : ComponentActivity() {
                             lifecycleScope.launch {
                                 TemporaryReminderStore(this@AlarmActivity).snoozeReminder(reminderId, 10)
                                 Toast.makeText(this@AlarmActivity, "已稍后10分钟提醒", Toast.LENGTH_SHORT).show()
-                                stopAlarmAndFinish()
+                                stopAlarmAndFinish(recordDismiss = false)
                             }
                         }
                     }
@@ -146,13 +147,20 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun stopAlarmAndFinish() {
+    private fun stopAlarmAndFinish(recordDismiss: Boolean = true) {
         println("[AlarmActivity] 停止闹钟并关闭")
-        com.example.dakav2.util.DiagnosticsStore.recordAlarmDismissTime()
-        com.example.dakav2.util.SignCacheManager.init(this)
-        com.example.dakav2.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
-        AlarmService.stopAlarm(this)
-        finish()
+        lifecycleScope.launch {
+            if (recordDismiss) {
+                com.example.dakav2.util.DiagnosticsStore.recordAlarmDismissTime()
+                com.example.dakav2.util.SignCacheManager.init(this@AlarmActivity)
+                com.example.dakav2.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
+                ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
+            } else {
+                ReminderStateRepository.clearActiveSession(this@AlarmActivity)
+            }
+            AlarmService.stopAlarm(this@AlarmActivity)
+            finish()
+        }
     }
 
     override fun onDestroy() {

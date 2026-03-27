@@ -100,7 +100,7 @@ class DakaWorker(
             val completedCount = records.count { it.completed }
             val notificationHelper = NotificationHelper(context)
             notificationHelper.showReminder(completedCount)
-            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex)
+            ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
         } else {
             println("[DakaWorker] 手动模式 - 当前时段已完成，不需要提醒")
             DiagnosticsStore.recordWorkerCheck("手动模式：已完成 -> 不提醒")
@@ -199,7 +199,7 @@ class DakaWorker(
 
                         val notificationHelper = NotificationHelper(context)
                         notificationHelper.showReminder(completedPeriods)
-                        ReminderCoordinator.markTriggered(context, currentPeriod.signIndex)
+                        ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
                     } else {
                         println("[DakaWorker] 当前时段已完成，不需要提醒")
                         DiagnosticsStore.recordWorkerCheck("自动模式：已完成 -> 不提醒")

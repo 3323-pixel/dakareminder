@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.dakav2.receiver.TemporaryReminderReceiver
 import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ReminderStateRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -206,10 +207,12 @@ class TemporaryReminderStore(private val context: Context) {
             list[index] = advanced
             saveList(list)
             scheduleReminder(advanced)
+            ReminderStateRepository.markScheduleCompleted(context, id)
             DiagnosticsStore.recordTempReminderFire("已完成本次: ${reminder.title}")
         } else {
             list.removeAt(index)
             saveList(list)
+            ReminderStateRepository.markScheduleCompleted(context, id)
             DiagnosticsStore.recordTempReminderFire("已完成并移除: ${reminder.title}")
         }
     }
@@ -218,8 +221,9 @@ class TemporaryReminderStore(private val context: Context) {
         val list = getAll().toMutableList()
         val index = list.indexOfFirst { it.id == id }
         if (index == -1) return
+        val snoozeUntil = LocalDateTime.now().plusMinutes(minutes.toLong()).withSecond(0).withNano(0)
         val reminder = list[index].copy(
-            snoozeUntil = LocalDateTime.now().plusMinutes(minutes.toLong()).withSecond(0).withNano(0).toString(),
+            snoozeUntil = snoozeUntil.toString(),
             lastTriggeredAt = "",
             state = TemporaryReminder.STATE_SNOOZED
         )
@@ -227,6 +231,11 @@ class TemporaryReminderStore(private val context: Context) {
         saveList(list)
         cancelReminder(id)
         scheduleReminder(reminder)
+        ReminderStateRepository.markScheduleSnoozed(
+            context,
+            id,
+            snoozeUntil.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        )
         DiagnosticsStore.recordTempReminderSchedule("稍后提醒: ${reminder.title} -> ${reminder.getTriggerDateTime().format(timeFormatter)}")
     }
 

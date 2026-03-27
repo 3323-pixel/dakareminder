@@ -6,6 +6,7 @@ import android.content.Intent
 import com.example.dakav2.data.TemporaryReminderStore
 import com.example.dakav2.service.AlarmService
 import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ReminderStateRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,6 +32,7 @@ class TemporaryReminderReceiver : BroadcastReceiver() {
                 DiagnosticsStore.recordTempReminderFire("触发: $title")
                 if (!reminderId.isNullOrBlank()) {
                     TemporaryReminderStore(context).onReminderTriggered(reminderId)
+                    ReminderStateRepository.markScheduleTriggered(context, reminderId)
                 }
                 AlarmService.startAlarm(context, title, content, reminderId ?: "", true)
             } finally {

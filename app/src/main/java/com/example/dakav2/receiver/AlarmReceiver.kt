@@ -111,7 +111,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 println("[AlarmReceiver] 手动模式 - 需要提醒！触发闹钟服务")
                 DiagnosticsStore.recordAlarmDecision("手动模式：未完成 -> 提醒")
                 AlarmService.startAlarm(context)
-                ReminderCoordinator.markTriggered(context, periodIndex)
+                ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
                 ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
             } else {
                 println("[AlarmReceiver] 手动模式 - 已完成打卡，无需提醒")
@@ -162,7 +162,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     println("[AlarmReceiver] 需要提醒！触发闹钟服务")
                     DiagnosticsStore.recordAlarmDecision("自动模式：未完成 -> 提醒")
                     AlarmService.startAlarm(context)
-                    ReminderCoordinator.markTriggered(context, periodIndex)
+                    ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
                     ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 } else {
                     println("[AlarmReceiver] 已完成打卡，无需提醒")
@@ -189,7 +189,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     println("[AlarmReceiver] 基于缓存判断需要提醒")
                     DiagnosticsStore.recordAlarmDecision("自动模式：缓存未完成 -> 提醒")
                     AlarmService.startAlarm(context)
-                    ReminderCoordinator.markTriggered(context, periodIndex)
+                    ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
                     ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 } else {
                     ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)

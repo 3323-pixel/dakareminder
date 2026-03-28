@@ -9,9 +9,13 @@ import android.media.MediaPlayer
 import android.os.*
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.dakav2.R
 import com.example.dakav2.ui.AlarmActivity
 import com.example.dakav2.util.DiagnosticsStore
+import com.example.dakav2.util.ReminderStateRepository
 
 class AlarmService : Service() {
 
@@ -101,7 +105,7 @@ class AlarmService : Service() {
                 startAlarm()
             }
             ACTION_STOP -> {
-                stopAlarm()
+                stopAlarm(recordUserStop = true)
             }
         }
         return START_NOT_STICKY
@@ -153,12 +157,34 @@ class AlarmService : Service() {
         handler.postDelayed(popupCheckRunnable!!, popupCheckDelayMs)
     }
 
-    private fun stopAlarm() {
-        if (!isAlarmRunning) return
+    private fun stopAlarm(recordUserStop: Boolean = false) {
+        if (!isAlarmRunning) {
+            if (recordUserStop) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    val active = ReminderStateRepository.getActiveSession(this@AlarmService)
+                    if (active?.type == "PERIOD") {
+                        ReminderStateRepository.markPeriodDismissed(this@AlarmService, active.periodKey)
+                    } else {
+                        ReminderStateRepository.clearActiveSession(this@AlarmService)
+                    }
+                }
+            }
+            return
+        }
 
         println("[AlarmService] 停止闹钟")
         isAlarmRunning = false
         DiagnosticsStore.recordAlarmServiceStop()
+        if (recordUserStop) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val active = ReminderStateRepository.getActiveSession(this@AlarmService)
+                if (active?.type == "PERIOD") {
+                    ReminderStateRepository.markPeriodDismissed(this@AlarmService, active.periodKey)
+                } else {
+                    ReminderStateRepository.clearActiveSession(this@AlarmService)
+                }
+            }
+        }
 
         // 停止音乐
         try {

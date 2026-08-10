@@ -1,0 +1,170 @@
+package com.dakareminder.app.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.dakareminder.app.api.ServerChanApi
+import com.dakareminder.app.data.ManualSignManager
+import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.service.AlarmService
+import com.dakareminder.app.util.DiagnosticsStore
+import com.dakareminder.app.util.ExactAlarmScheduler
+import com.dakareminder.app.util.SignChecker
+import com.dakareminder.app.util.ReminderCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+
+/**
+ * 精确闘钟接收器
+ * 在打卡时间点准确触发，检查是否需要提醒
+ */
+class AlarmReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        if (action != "com.example.daka.EXACT_ALARM" &&
+            action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK &&
+            action != ExactAlarmScheduler.ACTION_FOLLOW_UP_ALARM) {
+            return
+        }
+
+        val periodIndex = intent.getIntExtra("period_index", -1)
+        println("[AlarmReceiver] 收到闹钟: action=$action, periodIndex=$periodIndex, time=${java.time.LocalDateTime.now()}")
+        DiagnosticsStore.init(context)
+
+        if (periodIndex == -1) {
+            println("[AlarmReceiver] periodIndex=-1，忽略")
+            return
+        }
+
+        if (action == ExactAlarmScheduler.ACTION_GUARDIAN_CHECK) {
+            // 家属通知闹钟：重新调度明天并检查是否需要通知家属
+            ExactAlarmScheduler.rescheduleGuardianAlarmForTomorrow(context, periodIndex)
+
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    checkAndNotifyGuardian(context, periodIndex)
+                } catch (e: Exception) {
+                    println("[AlarmReceiver] 家属通知异常: ${e.message}")
+                    e.printStackTrace()
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+
+        // 常规打卡提醒闹钟 / 时段内补提醒闹钟
+        DiagnosticsStore.recordAlarmReceiver(periodIndex)
+
+        if (action == "com.example.daka.EXACT_ALARM") {
+            // 仅时段开始闹钟需要重调度到明天
+            ExactAlarmScheduler.rescheduleAlarmForTomorrow(context, periodIndex)
+            println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
+        }
+
+        // 使用 goAsync 让 BroadcastReceiver 可以执行异步操作
+        val pendingResult = goAsync()
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                checkAndNotify(context, periodIndex)
+            } catch (e: Exception) {
+                println("[AlarmReceiver] 异常: ${e.message}")
+                e.printStackTrace()
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private suspend fun checkAndNotify(context: Context, periodIndex: Int) {
+        val settingsRepository = SettingsRepository(context)
+        val intervalMinutes = settingsRepository.checkIntervalMinutes.first()
+            .coerceAtLeast(com.dakareminder.app.util.AppConstants.CHECK_INTERVAL_MINUTES)
+
+        val manualSignManager = ManualSignManager(context)
+        val records = manualSignManager.getTodayRecords()
+        val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val isPeriodCompleted = records.firstOrNull {
+            it.periodStableId == targetPeriod?.stableId
+        }?.completed ?: false
+
+        println("[AlarmReceiver] records=${records.map { "${it.periodIndex}:${it.completed}" }}")
+        println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
+        if (!isPeriodCompleted) {
+            val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+            if (!decision.shouldNotify) {
+                DiagnosticsStore.recordAlarmDecision(decision.reason)
+                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
+                return
+            }
+            println("[AlarmReceiver] 需要提醒！触发闹钟服务")
+            DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
+            AlarmService.startAlarm(context)
+            ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
+        } else {
+            println("[AlarmReceiver] 已完成打卡，无需提醒")
+            DiagnosticsStore.recordAlarmDecision("已完成 -> 不提醒")
+            ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
+        }
+    }
+
+    /**
+     * 检查时段打卡状态，未完成则通过 Server酱 通知家属
+     */
+    private suspend fun checkAndNotifyGuardian(context: Context, periodIndex: Int) {
+        val settingsRepository = SettingsRepository(context)
+
+        // 检查家属通知是否启用
+        val guardianEnabled = settingsRepository.guardianEnabled.first()
+        if (!guardianEnabled) {
+            println("[AlarmReceiver] 家属通知未启用，跳过")
+            return
+        }
+
+        val sendKey = settingsRepository.guardianSendKey.first()
+        if (sendKey.isBlank()) {
+            println("[AlarmReceiver] 家属 SendKey 未配置，跳过")
+            return
+        }
+
+        // 检查打卡完成状态
+        val manualSignManager = ManualSignManager(context)
+        val records = manualSignManager.getTodayRecords()
+        val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val isPeriodCompleted =
+            records.firstOrNull { it.periodStableId == targetPeriod?.stableId }?.completed ?: false
+
+        println("[AlarmReceiver] 家属通知检查: periodIndex=$periodIndex, completed=$isPeriodCompleted")
+
+        if (isPeriodCompleted) {
+            println("[AlarmReceiver] 已完成打卡，无需通知家属")
+            return
+        }
+
+        // 获取时段名称
+        val periods = SignChecker.getAllPeriods(context)
+        val periodName = periods.firstOrNull { it.signIndex == periodIndex }?.name ?: "时段$periodIndex"
+
+        val guardianName = settingsRepository.guardianName.first()
+        val displayName = guardianName.ifBlank { "被监护人" }
+
+        val title = "${displayName}${periodName}还未打卡"
+        val desp = "${displayName}的${periodName}打卡时段即将结束（剩余15分钟），目前尚未完成打卡，请提醒。"
+
+        val result = ServerChanApi.send(sendKey, title, desp)
+        result.fold(
+            onSuccess = {
+                println("[AlarmReceiver] 家属通知发送成功: $title")
+            },
+            onFailure = { e ->
+                println("[AlarmReceiver] 家属通知发送失败: ${e.message}")
+            }
+        )
+    }
+}

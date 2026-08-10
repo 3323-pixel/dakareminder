@@ -1,0 +1,171 @@
+package com.dakareminder.app.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import com.dakareminder.app.MainActivity
+import com.dakareminder.app.R
+import com.dakareminder.app.receiver.GuardReceiver
+import com.dakareminder.app.receiver.RestartReceiver
+
+class KeepAliveService : Service() {
+
+    companion object {
+        private const val CHANNEL_ID = "keep_alive_channel"
+        private const val NOTIFICATION_ID = 2001
+        const val ACTION_START = "com.example.daka.START_KEEP_ALIVE"
+        const val ACTION_STOP = "com.example.daka.STOP_KEEP_ALIVE"
+    }
+
+    private var handler: Handler? = null
+    private var checkRunnable: Runnable? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        println("=== [KeepAliveService] 主进程保活服务启动 ===")
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, createNotification())
+
+        // 启动守护进程
+        startGuardService()
+
+        // 定期检查守护进程是否存活
+        handler = Handler(Looper.getMainLooper())
+        checkRunnable = object : Runnable {
+            override fun run() {
+                checkGuardService()
+                // 每 30 秒检查一次
+                handler?.postDelayed(this, 30000)
+            }
+        }
+        handler?.post(checkRunnable!!)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                println("[KeepAliveService] 收到启动命令")
+            }
+            ACTION_STOP -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+        // START_STICKY: 服务被杀死后会自动重启
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?) = null
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "打卡提醒保活",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = "保持后台运行，确保打卡提醒正常工作"
+                setShowBadge(false)
+            }
+
+            val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun createNotification(): Notification {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("打卡提醒")
+            .setContentText("后台运行中，确保及时提醒打卡")
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    /**
+     * 启动守护进程服务
+     */
+    private fun startGuardService() {
+        try {
+            val guardIntent = Intent(this, GuardService::class.java).apply {
+                action = GuardService.ACTION_START
+            }
+            startForegroundService(guardIntent)
+            println("[KeepAliveService] 守护进程已启动")
+        } catch (e: Exception) {
+            println("[KeepAliveService] 启动守护进程失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 检查守护进程是否存活
+     */
+    private fun checkGuardService() {
+        try {
+            val activityManager = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val runningProcesses = activityManager.runningAppProcesses ?: emptyList()
+
+            var guardProcessAlive = false
+            for (processInfo in runningProcesses) {
+                if (processInfo.processName == "$packageName:guard") {
+                    guardProcessAlive = true
+                    break
+                }
+            }
+
+            if (!guardProcessAlive) {
+                println("[KeepAliveService] 守护进程已死亡，重启中...")
+                startGuardService()
+            } else {
+                println("[KeepAliveService] 守护进程存活中")
+            }
+        } catch (e: Exception) {
+            println("[KeepAliveService] 检查守护进程异常: ${e.message}")
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        println("[KeepAliveService] 主进程服务被销毁")
+        checkRunnable?.let { handler?.removeCallbacks(it) }
+
+        // 服务被销毁时发送广播重启
+        val restartIntent = Intent(this, RestartReceiver::class.java).apply {
+            action = "com.example.daka.RESTART_SERVICE"
+        }
+        sendBroadcast(restartIntent)
+
+        // 同时尝试重启守护进程
+        val guardIntent = Intent(this, GuardReceiver::class.java).apply {
+            action = "com.example.daka.RESTART_GUARD"
+        }
+        sendBroadcast(guardIntent)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        println("[KeepAliveService] 任务被移除，重新启动守护进程")
+        // 任务被移除时，确保守护进程还在运行
+        startGuardService()
+    }
+}

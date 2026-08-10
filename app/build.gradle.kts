@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,13 +7,25 @@ plugins {
     kotlin("plugin.serialization") version "2.1.0"
 }
 
+// 发布签名配置从 keystore.properties 读取（该文件与 .jks 均已在 .gitignore 中，不得提交）。
+// 文件不存在时 release 构建会退回未签名产物，便于在没有密钥的机器上仍能编译。
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val hasReleaseKeystore = keystoreProperties.getProperty("storeFile") != null
+
 android {
-    namespace = "com.example.dakav2"
+    namespace = "com.dakareminder.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.dakav2"
-        minSdk = 34
+        applicationId = "com.dakareminder.app"
+        // Android 10 起支持。specialUse 前台服务类型是 API 34 才有的，
+        // 29-33 上以无类型前台服务运行，见 AlarmService.startForegroundCompat
+        minSdk = 29
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
@@ -19,8 +33,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

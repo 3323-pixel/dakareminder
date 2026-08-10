@@ -13,3 +13,9 @@ local.properties
 
 # 本地 agent 工具的状态与会话日志（含对话内容与本机路径，切勿提交）
 .omx/
+
+# 签名密钥与凭据（绝对不能提交）
+*.jks
+*.keystore
+keystore.properties
+release/

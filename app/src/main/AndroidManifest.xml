@@ -70,21 +70,36 @@
             android:name=".service.KeepAliveService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse"
+            tools:targetApi="34">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按用户设定的时段触发本地打卡提醒，需在精确时间点唤醒并弹出全屏提醒" />
+        </service>
 
         <!-- 闹钟提醒服务 -->
         <service
             android:name=".service.AlarmService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse"
+            tools:targetApi="34">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按用户设定的时段触发本地打卡提醒，需在精确时间点唤醒并弹出全屏提醒" />
+        </service>
 
         <!-- 悬浮窗兜底提醒服务 -->
         <service
             android:name=".service.OverlayAlertService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse"
+            tools:targetApi="34">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按用户设定的时段触发本地打卡提醒，需在精确时间点唤醒并弹出全屏提醒" />
+        </service>
 
         <!-- JobScheduler 定时任务服务 -->
         <service
@@ -98,7 +113,12 @@
             android:enabled="true"
             android:exported="false"
             android:process=":guard"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse"
+            tools:targetApi="34">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按用户设定的时段触发本地打卡提醒，需在精确时间点唤醒并弹出全屏提醒" />
+        </service>
 
         <!-- 开机自启动广播接收器 -->
         <receiver
@@ -159,7 +179,7 @@
         <!-- ContentProvider (账号同步需要) -->
         <provider
             android:name=".provider.DakaProvider"
-            android:authorities="com.example.dakav2.provider"
+            android:authorities="com.dakareminder.app.provider"
             android:exported="false"
             android:syncable="true" />
 

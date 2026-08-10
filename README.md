@@ -52,7 +52,7 @@
 
 APK 输出：`app/build/outputs/apk/debug/app-debug.apk`
 
-要求 Android 14 (API 34) 及以上。
+要求 Android 10 (API 29) 及以上。
 
 ## License
 

@@ -238,14 +238,7 @@ object ExactAlarmScheduler {
             return false
         }
 
-        val settingsRepository = SettingsRepository(context)
-        val isManualMode = settingsRepository.isManualMode.first()
-        val shouldSchedule = if (isManualMode) {
-            !ManualSignManager(context).isPeriodCompleted(currentPeriod.signIndex)
-        } else {
-            SignCacheManager.init(context)
-            !SignCacheManager.isPeriodCompleted(currentPeriod.signIndex)
-        }
+        val shouldSchedule = !ManualSignManager(context).isPeriodCompleted(currentPeriod.signIndex)
 
         if (!shouldSchedule) {
             cancelFollowUpAlarm(context, currentPeriod.signIndex)

@@ -16,26 +16,18 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 class SettingsRepository(private val context: Context) {
 
     companion object {
-        private val AUTHORIZATION_KEY = stringPreferencesKey("authorization")
         private val LAST_NOTIFIED_TIME_KEY = stringPreferencesKey("last_notified_time")
-        private val MANUAL_MODE_KEY = booleanPreferencesKey("manual_mode")
         private val CHECK_INTERVAL_MINUTES_KEY = intPreferencesKey("check_interval_minutes")
         private val GUARDIAN_ENABLED_KEY = booleanPreferencesKey("guardian_enabled")
         private val GUARDIAN_SEND_KEY = stringPreferencesKey("guardian_send_key")
         private val GUARDIAN_NAME_KEY = stringPreferencesKey("guardian_name")
     }
 
-    val authorization: Flow<String> = context.dataStore.data.map { preferences ->
-        preferences[AUTHORIZATION_KEY] ?: ""
-    }
 
     val lastNotifiedTime: Flow<String> = context.dataStore.data.map { preferences ->
         preferences[LAST_NOTIFIED_TIME_KEY] ?: ""
     }
 
-    val isManualMode: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[MANUAL_MODE_KEY] ?: true
-    }
 
     val checkIntervalMinutes: Flow<Int> = context.dataStore.data.map { preferences ->
         preferences[CHECK_INTERVAL_MINUTES_KEY] ?: com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES
@@ -53,11 +45,6 @@ class SettingsRepository(private val context: Context) {
         preferences[GUARDIAN_NAME_KEY] ?: ""
     }
 
-    suspend fun saveAuthorization(token: String) {
-        context.dataStore.edit { preferences ->
-            preferences[AUTHORIZATION_KEY] = token
-        }
-    }
 
     suspend fun saveLastNotifiedTime(time: String) {
         context.dataStore.edit { preferences ->
@@ -65,11 +52,6 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setManualMode(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[MANUAL_MODE_KEY] = enabled
-        }
-    }
 
     suspend fun saveCheckIntervalMinutes(minutes: Int) {
         context.dataStore.edit { preferences ->

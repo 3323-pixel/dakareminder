@@ -3,15 +3,12 @@ package com.example.dakav2.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.example.dakav2.api.DakaApi
 import com.example.dakav2.api.ServerChanApi
 import com.example.dakav2.data.ManualSignManager
 import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.service.AlarmService
-import com.example.dakav2.util.CurlParser
 import com.example.dakav2.util.DiagnosticsStore
 import com.example.dakav2.util.ExactAlarmScheduler
-import com.example.dakav2.util.SignCacheManager
 import com.example.dakav2.util.SignChecker
 import com.example.dakav2.util.ReminderCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -85,117 +82,36 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private suspend fun checkAndNotify(context: Context, periodIndex: Int) {
-        // 手动模式：直接检查本地记录
         val settingsRepository = SettingsRepository(context)
-        val isManualMode = settingsRepository.isManualMode.first()
         val intervalMinutes = settingsRepository.checkIntervalMinutes.first()
             .coerceAtLeast(com.example.dakav2.util.AppConstants.CHECK_INTERVAL_MINUTES)
-        println("[AlarmReceiver] isManualMode=$isManualMode, periodIndex=$periodIndex")
-        if (isManualMode) {
-            val manualSignManager = ManualSignManager(context)
-            val records = manualSignManager.getTodayRecords()
-            val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
-            val isPeriodCompleted = records.firstOrNull {
-                it.periodStableId == targetPeriod?.stableId
-            }?.completed ?: false
 
-            println("[AlarmReceiver] 手动模式 - records=${records.map { "${it.periodIndex}:${it.completed}" }}")
-            println("[AlarmReceiver] 手动模式 - 时段 $periodIndex 是否完成: $isPeriodCompleted")
-            if (!isPeriodCompleted) {
-                val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
-                if (!decision.shouldNotify) {
-                    DiagnosticsStore.recordAlarmDecision(decision.reason)
-                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-                    return
-                }
-                println("[AlarmReceiver] 手动模式 - 需要提醒！触发闹钟服务")
-                DiagnosticsStore.recordAlarmDecision("手动模式：未完成 -> 提醒")
-                AlarmService.startAlarm(context)
-                ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
+        val manualSignManager = ManualSignManager(context)
+        val records = manualSignManager.getTodayRecords()
+        val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val isPeriodCompleted = records.firstOrNull {
+            it.periodStableId == targetPeriod?.stableId
+        }?.completed ?: false
+
+        println("[AlarmReceiver] records=${records.map { "${it.periodIndex}:${it.completed}" }}")
+        println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
+        if (!isPeriodCompleted) {
+            val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+            if (!decision.shouldNotify) {
+                DiagnosticsStore.recordAlarmDecision(decision.reason)
                 ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-            } else {
-                println("[AlarmReceiver] 手动模式 - 已完成打卡，无需提醒")
-                DiagnosticsStore.recordAlarmDecision("手动模式：已完成 -> 不提醒")
-                ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
+                return
             }
-            return
+            println("[AlarmReceiver] 需要提醒！触发闹钟服务")
+            DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
+            AlarmService.startAlarm(context)
+            ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
+        } else {
+            println("[AlarmReceiver] 已完成打卡，无需提醒")
+            DiagnosticsStore.recordAlarmDecision("已完成 -> 不提醒")
+            ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
         }
-
-        // 读取 curl 命令
-        val curlCommand = CurlParser.readCurl(context)
-        if (curlCommand.isNullOrBlank()) {
-            println("[AlarmReceiver] 未配置 curl 命令，跳过检查")
-            DiagnosticsStore.recordAlarmDecision("自动模式：未配置curl -> 跳过")
-            return
-        }
-
-        // 解析 Authorization
-        val authorization = CurlParser.parseAuthorization(curlCommand)
-        if (authorization.isNullOrEmpty()) {
-            println("[AlarmReceiver] curl 命令中未找到 Authorization，跳过检查")
-            DiagnosticsStore.recordAlarmDecision("自动模式：缺少Authorization -> 跳过")
-            return
-        }
-
-        // 请求服务器确认打卡状态
-        val api = DakaApi(context)
-        val result = api.getSignStatus()
-
-        result.fold(
-            onSuccess = { signStatus ->
-                val isPeriodCompleted = when (periodIndex) {
-                    0 -> signStatus.data.index0Submit
-                    1 -> signStatus.data.index1Submit
-                    2 -> signStatus.data.index2Submit
-                    else -> true
-                }
-
-                println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
-
-                if (!isPeriodCompleted) {
-                    val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
-                    if (!decision.shouldNotify) {
-                        DiagnosticsStore.recordAlarmDecision(decision.reason)
-                        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-                        return
-                    }
-                    println("[AlarmReceiver] 需要提醒！触发闹钟服务")
-                    DiagnosticsStore.recordAlarmDecision("自动模式：未完成 -> 提醒")
-                    AlarmService.startAlarm(context)
-                    ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
-                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-                } else {
-                    println("[AlarmReceiver] 已完成打卡，无需提醒")
-                    DiagnosticsStore.recordAlarmDecision("自动模式：已完成 -> 不提醒")
-                    ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
-                }
-            },
-            onFailure = { e ->
-                println("[AlarmReceiver] 网络请求失败: ${e.message}")
-                DiagnosticsStore.recordAlarmDecision("自动模式：网络失败 -> 使用缓存")
-                // 网络失败时，基于缓存判断是否需要提醒
-                SignCacheManager.init(context)
-                SignCacheManager.isNewDay()
-                val isPeriodCompleted = SignCacheManager.isPeriodCompleted(periodIndex)
-                println("[AlarmReceiver] 缓存时段完成状态: $isPeriodCompleted")
-
-                if (!isPeriodCompleted) {
-                    val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
-                    if (!decision.shouldNotify) {
-                        DiagnosticsStore.recordAlarmDecision(decision.reason)
-                        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-                        return
-                    }
-                    println("[AlarmReceiver] 基于缓存判断需要提醒")
-                    DiagnosticsStore.recordAlarmDecision("自动模式：缓存未完成 -> 提醒")
-                    AlarmService.startAlarm(context)
-                    ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
-                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
-                } else {
-                    ExactAlarmScheduler.cancelFollowUpAlarm(context, periodIndex)
-                }
-            }
-        )
     }
 
     /**
@@ -218,37 +134,11 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         // 检查打卡完成状态
-        val isManualMode = settingsRepository.isManualMode.first()
-        val isPeriodCompleted = if (isManualMode) {
-            val manualSignManager = ManualSignManager(context)
-            val records = manualSignManager.getTodayRecords()
-            val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val manualSignManager = ManualSignManager(context)
+        val records = manualSignManager.getTodayRecords()
+        val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val isPeriodCompleted =
             records.firstOrNull { it.periodStableId == targetPeriod?.stableId }?.completed ?: false
-        } else {
-            // 自动模式：尝试网络检查，失败则用缓存
-            val curlCommand = CurlParser.readCurl(context)
-            if (!curlCommand.isNullOrBlank()) {
-                val api = DakaApi(context)
-                val result = api.getSignStatus()
-                result.fold(
-                    onSuccess = { signStatus ->
-                        when (periodIndex) {
-                            0 -> signStatus.data.index0Submit
-                            1 -> signStatus.data.index1Submit
-                            2 -> signStatus.data.index2Submit
-                            else -> true
-                        }
-                    },
-                    onFailure = {
-                        SignCacheManager.init(context)
-                        SignCacheManager.isPeriodCompleted(periodIndex)
-                    }
-                )
-            } else {
-                SignCacheManager.init(context)
-                SignCacheManager.isPeriodCompleted(periodIndex)
-            }
-        }
 
         println("[AlarmReceiver] 家属通知检查: periodIndex=$periodIndex, completed=$isPeriodCompleted")
 

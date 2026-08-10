@@ -81,12 +81,7 @@ class AlarmActivity : ComponentActivity() {
             var signCount by remember { mutableIntStateOf(0) }
 
             LaunchedEffect(Unit) {
-                val isManualMode = SettingsRepository(this@AlarmActivity).isManualMode.first()
-                signCount = if (isManualMode) {
-                    ManualSignManager(this@AlarmActivity).getTodaySignCount()
-                } else {
-                    SignCacheManager.getCachedSignCount()
-                }
+                signCount = ManualSignManager(this@AlarmActivity).getTodaySignCount()
                 println("[AlarmActivity] signCount=$signCount")
             }
 

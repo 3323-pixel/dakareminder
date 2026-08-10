@@ -9,8 +9,6 @@ import com.example.dakav2.data.SettingsRepository
 import com.example.dakav2.data.TimePeriodSettings
 import com.example.dakav2.data.TemporaryReminderStore
 import com.example.dakav2.data.TemporaryReminder
-import com.example.dakav2.model.SignStatus
-import com.example.dakav2.util.CurlParser
 import com.example.dakav2.util.ExactAlarmScheduler
 import com.example.dakav2.util.AppConstants
 import com.example.dakav2.util.SignCacheManager
@@ -26,11 +24,8 @@ import java.time.LocalTime
 
 data class DakaUiState(
     val isLoading: Boolean = false,
-    val signStatus: SignStatus? = null,
-    val curlCommand: String = "",
     val saveResult: Result<Unit>? = null,
     val errorMessage: String? = null,
-    val isManualMode: Boolean = true,
     val manualSignRecords: List<ManualSignManager.PeriodRecord> = emptyList(),
     val showCaptcha: Boolean = false,
     val captchaPeriodIndex: Int = -1,
@@ -63,7 +58,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         SignCacheManager.init(context)
         // 检查是否是新的一天
         SignCacheManager.isNewDay()
-        loadCurlCommand()
         loadSettings()
         loadCheckInterval()
         loadTimePeriods()
@@ -79,12 +73,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun loadCurlCommand() {
-        val curlCommand = CurlParser.readCurl(context)
-        val status = if (curlCommand.isNullOrEmpty()) "未配置" else "已配置"
-        println("[DakaViewModel] Curl 命令状态: $status")
-        _uiState.update { it.copy(curlCommand = curlCommand ?: "") }
-    }
 
     private fun loadSettings() {
         // 始终使用手动模式
@@ -189,77 +177,8 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadManualSignRecords() {
         viewModelScope.launch {
             val records = manualSignManager.getTodayRecords()
-            val signCount = manualSignManager.getTodaySignCount()
-
-            // 创建一个临时的 SignStatus 用于显示
-            val recordMap = records.associateBy { it.periodIndex }
-            val signStatus = SignStatus(
-                code = 0,
-                data = com.example.dakav2.model.SignData(
-                    signCount = signCount,
-                    allCount = records.size,
-                    derateCount = 0,
-                    index0Submit = recordMap[0]?.completed == true,
-                    index0OutTime = false,
-                    index0OutCity = false,
-                    index1Submit = recordMap[1]?.completed == true,
-                    index1OutTime = false,
-                    index1OutCity = false,
-                    index2Submit = recordMap[2]?.completed == true,
-                    index2OutTime = false,
-                    index2OutCity = false
-                )
-            )
-
-            _uiState.update { it.copy(
-                signStatus = signStatus,
-                manualSignRecords = records
-            ) }
-            println("[DakaViewModel] 手动模式加载记录: signCount=$signCount")
-        }
-    }
-
-    fun saveCurlCommand(curl: String) {
-        viewModelScope.launch {
-            println("=== [DakaViewModel] 保存 Curl 命令 ===")
-            println("Curl 长度: ${curl.length}")
-            println("Curl 前100字符: ${curl.take(100)}...")
-
-            try {
-                // 验证 curl 有效性
-                if (!CurlParser.isValidCurl(curl)) {
-                    println("[DakaViewModel] Curl 命令无效")
-                    _uiState.update { it.copy(
-                        saveResult = Result.failure(Exception("Curl 命令无效，请确保以 'curl' 开头且包含 Authorization"))
-                    ) }
-                    return@launch
-                }
-
-                // 保存到本地文件
-                CurlParser.saveCurl(context, curl)
-
-                // 解析并验证
-                val auth = CurlParser.parseAuthorization(curl)
-                if (auth != null) {
-                    println("[DakaViewModel] 保存成功，Authorization: ${auth.take(20)}...")
-                    _uiState.update { it.copy(
-                        curlCommand = curl,
-                        saveResult = Result.success(Unit),
-                        errorMessage = null
-                    ) }
-                } else {
-                    println("[DakaViewModel] 保存失败，未找到 Authorization")
-                    _uiState.update { it.copy(
-                        saveResult = Result.failure(Exception("Curl 命令中未找到 Authorization"))
-                    ) }
-                }
-            } catch (e: Exception) {
-                println("[DakaViewModel] 保存异常: ${e.message}")
-                e.printStackTrace()
-                _uiState.update { it.copy(
-                    saveResult = Result.failure(e)
-                ) }
-            }
+            _uiState.update { it.copy(manualSignRecords = records) }
+            println("[DakaViewModel] 加载打卡记录: ${records.count { it.completed }}/${records.size}")
         }
     }
 

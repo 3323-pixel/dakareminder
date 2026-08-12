@@ -21,6 +21,8 @@ class SettingsRepository(private val context: Context) {
         private val GUARDIAN_ENABLED_KEY = booleanPreferencesKey("guardian_enabled")
         private val GUARDIAN_SEND_KEY = stringPreferencesKey("guardian_send_key")
         private val GUARDIAN_NAME_KEY = stringPreferencesKey("guardian_name")
+        private val ALARM_SOUND_URI_KEY = stringPreferencesKey("alarm_sound_uri")
+        private val ALARM_SOUND_NAME_KEY = stringPreferencesKey("alarm_sound_name")
     }
 
 
@@ -45,6 +47,13 @@ class SettingsRepository(private val context: Context) {
         preferences[GUARDIAN_NAME_KEY] ?: ""
     }
 
+    val alarmSoundUri: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[ALARM_SOUND_URI_KEY] ?: ""
+    }
+
+    val alarmSoundName: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[ALARM_SOUND_NAME_KEY] ?: ""
+    }
 
     suspend fun saveLastNotifiedTime(time: String) {
         context.dataStore.edit { preferences ->
@@ -76,6 +85,20 @@ class SettingsRepository(private val context: Context) {
     suspend fun saveGuardianName(name: String) {
         context.dataStore.edit { preferences ->
             preferences[GUARDIAN_NAME_KEY] = name
+        }
+    }
+
+    suspend fun saveAlarmSound(uri: String, name: String) {
+        context.dataStore.edit { preferences ->
+            preferences[ALARM_SOUND_URI_KEY] = uri
+            preferences[ALARM_SOUND_NAME_KEY] = name
+        }
+    }
+
+    suspend fun clearAlarmSound() {
+        context.dataStore.edit { preferences ->
+            preferences.remove(ALARM_SOUND_URI_KEY)
+            preferences.remove(ALARM_SOUND_NAME_KEY)
         }
     }
 }

@@ -6,12 +6,16 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.*
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import com.dakareminder.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import com.dakareminder.app.R
 import com.dakareminder.app.ui.AlarmActivity
 import com.dakareminder.app.util.DiagnosticsStore
@@ -261,36 +265,73 @@ class AlarmService : Service() {
                 it.release()
             }
             mediaPlayer = null
-            // 只播放 Assets 中的 alarm.mp3
-            val afd = assets.openFd("alarm.mp3")
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.declaredLength)
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .build()
-                )
-                isLooping = true
-                setVolume(0.5f, 0.5f)  // 降低音量到 50%
-                prepareAsync()
-                setOnPreparedListener {
-                    it.start()
-                    println("[AlarmService] 开始播放 MP3 音乐")
-                }
-                setOnErrorListener { mp, what, extra ->
-                    println("[AlarmService] MP3 播放错误: what=$what, extra=$extra")
-                    mp.release()
+
+            val customUri = runBlocking(Dispatchers.IO) {
+                SettingsRepository(this@AlarmService).alarmSoundUri.first()
+            }
+            if (customUri.isNotBlank()) {
+                try {
+                    startUriMusic(Uri.parse(customUri))
+                    return
+                } catch (e: Exception) {
+                    println("[AlarmService] 自定义铃声播放失败，回退默认铃声: ${e.message}")
+                    mediaPlayer?.release()
                     mediaPlayer = null
-                    // 不播放系统铃声，静默失败
-                    true
                 }
             }
+
+            startDefaultMusic()
         } catch (e: Exception) {
             println("[AlarmService] 播放 MP3 失败: ${e.message}")
-            // 不再播放系统铃声
+            mediaPlayer?.release()
             mediaPlayer = null
         }
+    }
+
+    private fun startUriMusic(uri: Uri) {
+        mediaPlayer = MediaPlayer().apply {
+            setDataSource(this@AlarmService, uri)
+            configureAlarmPlayer("自定义铃声")
+        }
+    }
+
+    private fun startDefaultMusic() {
+        val afd = assets.openFd("alarm.mp3")
+        mediaPlayer = MediaPlayer().apply {
+            afd.use {
+                setDataSource(it.fileDescriptor, it.startOffset, it.declaredLength)
+            }
+            configureAlarmPlayer("默认 MP3 铃声")
+        }
+    }
+
+    private fun MediaPlayer.configureAlarmPlayer(label: String) {
+        setAudioAttributes(
+            AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .build()
+        )
+        isLooping = true
+        setVolume(0.5f, 0.5f)
+        setOnPreparedListener {
+            it.start()
+            println("[AlarmService] 开始播放$label")
+        }
+        setOnErrorListener { mp, what, extra ->
+            println("[AlarmService] $label 播放错误: what=$what, extra=$extra")
+            mp.release()
+            mediaPlayer = null
+            if (label != "默认 MP3 铃声") {
+                try {
+                    startDefaultMusic()
+                } catch (e: Exception) {
+                    println("[AlarmService] 默认铃声回退失败: ${e.message}")
+                }
+            }
+            true
+        }
+        prepareAsync()
     }
 
     private fun startGentleVibration() {

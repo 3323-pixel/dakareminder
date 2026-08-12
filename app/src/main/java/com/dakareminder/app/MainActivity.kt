@@ -5,10 +5,12 @@ import android.os.Build
 import android.os.Bundle
 import android.app.NotificationManager
 import android.provider.Settings
+import android.provider.OpenableColumns
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +113,24 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 var selectedTab by remember { mutableIntStateOf(0) }
                 var testCountdown by remember { mutableIntStateOf(0) }
+                val alarmSoundLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        try {
+                            context.contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (e: SecurityException) {
+                            println("[MainActivity] 持久化铃声读取权限失败: ${e.message}")
+                        }
+                        viewModel.saveAlarmSound(
+                            uri = uri.toString(),
+                            name = getDisplayName(uri) ?: "自定义铃声"
+                        )
+                    }
+                }
 
                 // 测试提醒倒计时
                 LaunchedEffect(testCountdown) {
@@ -396,10 +416,14 @@ class MainActivity : ComponentActivity() {
                             guardianEnabled = uiState.guardianEnabled,
                             guardianSendKey = uiState.guardianSendKey,
                             guardianName = uiState.guardianName,
+                            alarmSoundName = uiState.alarmSoundName,
+                            alarmSoundUri = uiState.alarmSoundUri,
                             onToggleGuardian = { viewModel.setGuardianEnabled(it) },
                             onSaveGuardianSendKey = { viewModel.saveGuardianSendKey(it) },
                             onSaveGuardianName = { viewModel.saveGuardianName(it) },
-                            onTestGuardian = { key, name -> viewModel.testGuardianNotification(key, name) }
+                            onTestGuardian = { key, name -> viewModel.testGuardianNotification(key, name) },
+                            onChooseAlarmSound = { alarmSoundLauncher.launch(arrayOf("audio/mpeg", "audio/*")) },
+                            onClearAlarmSound = { viewModel.clearAlarmSound() }
                         )
                     }
                 }
@@ -497,5 +521,14 @@ class MainActivity : ComponentActivity() {
     private fun recordCapabilitySnapshot() {
         val snapshot = ReminderCapability.detect(this)
         DiagnosticsStore.recordCapabilityStatus(snapshot.summary)
+    }
+
+    private fun getDisplayName(uri: Uri): String? {
+        return contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            }
+            ?: uri.lastPathSegment
     }
 }

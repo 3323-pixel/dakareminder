@@ -38,7 +38,9 @@ data class DakaUiState(
     val tempReminders: List<TemporaryReminder> = emptyList(),
     val guardianEnabled: Boolean = false,
     val guardianSendKey: String = "",
-    val guardianName: String = ""
+    val guardianName: String = "",
+    val alarmSoundUri: String = "",
+    val alarmSoundName: String = ""
 )
 
 class DakaViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,6 +65,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         loadTimePeriods()
         loadTempReminders()
         loadGuardianSettings()
+        loadAlarmSoundSettings()
     }
 
     private fun loadTempReminders() {
@@ -125,6 +128,19 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun loadAlarmSoundSettings() {
+        viewModelScope.launch {
+            settingsRepository.alarmSoundUri.collect { uri ->
+                _uiState.update { it.copy(alarmSoundUri = uri) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.alarmSoundName.collect { name ->
+                _uiState.update { it.copy(alarmSoundName = name) }
+            }
+        }
+    }
+
     fun setGuardianEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setGuardianEnabled(enabled)
@@ -143,6 +159,20 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
     fun saveGuardianName(name: String) {
         viewModelScope.launch {
             settingsRepository.saveGuardianName(name.trim())
+        }
+    }
+
+    fun saveAlarmSound(uri: String, name: String) {
+        viewModelScope.launch {
+            settingsRepository.saveAlarmSound(uri, name.ifBlank { "自定义铃声" })
+            _uiState.update { it.copy(errorMessage = "提醒铃声已设置为：${name.ifBlank { "自定义铃声" }}") }
+        }
+    }
+
+    fun clearAlarmSound() {
+        viewModelScope.launch {
+            settingsRepository.clearAlarmSound()
+            _uiState.update { it.copy(errorMessage = "已恢复默认提醒铃声") }
         }
     }
 

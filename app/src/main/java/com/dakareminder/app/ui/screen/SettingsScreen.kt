@@ -33,10 +33,14 @@ fun SettingsScreen(
     guardianEnabled: Boolean = false,
     guardianSendKey: String = "",
     guardianName: String = "",
+    alarmSoundName: String = "",
+    alarmSoundUri: String = "",
     onToggleGuardian: (Boolean) -> Unit = {},
     onSaveGuardianSendKey: (String) -> Unit = {},
     onSaveGuardianName: (String) -> Unit = {},
-    onTestGuardian: (String, String) -> Unit = { _, _ -> }
+    onTestGuardian: (String, String) -> Unit = { _, _ -> },
+    onChooseAlarmSound: () -> Unit = {},
+    onClearAlarmSound: () -> Unit = {}
 ) {
     var intervalText by remember { mutableStateOf(checkIntervalMinutes.toString()) }
     var intervalError by remember { mutableStateOf<String?>(null) }
@@ -128,6 +132,13 @@ fun SettingsScreen(
             }
         }
 
+        AlarmSoundCard(
+            alarmSoundName = alarmSoundName,
+            hasCustomAlarmSound = alarmSoundUri.isNotBlank(),
+            onChooseAlarmSound = onChooseAlarmSound,
+            onClearAlarmSound = onClearAlarmSound
+        )
+
         // 时间段设置
         TimePeriodSettingsCard(
             periods = timePeriods,
@@ -156,6 +167,63 @@ fun SettingsScreen(
             onTest = onTestGuardian
         )
 
+    }
+}
+
+@Composable
+fun AlarmSoundCard(
+    alarmSoundName: String,
+    hasCustomAlarmSound: Boolean,
+    onChooseAlarmSound: () -> Unit,
+    onClearAlarmSound: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "提醒铃声",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (hasCustomAlarmSound) alarmSoundName.ifBlank { "自定义铃声" } else "默认铃声 alarm.mp3",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "可选择手机里的 MP3/音频文件作为强提醒铃声。文件移动或删除后会自动回退默认铃声。",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onChooseAlarmSound,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("选择音频")
+                }
+                OutlinedButton(
+                    onClick = onClearAlarmSound,
+                    modifier = Modifier.weight(1f),
+                    enabled = hasCustomAlarmSound
+                ) {
+                    Text("恢复默认")
+                }
+            }
+        }
     }
 }
 

@@ -21,6 +21,7 @@ import com.dakareminder.app.util.AppConstants
 import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.SignChecker
 import com.dakareminder.app.util.DiagnosticsStore
+import com.dakareminder.app.util.ExactAlarmScheduler
 import com.dakareminder.app.util.ReminderCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -182,9 +183,9 @@ class DakaJobService : JobService() {
             }
             println("[DakaJobService] 手动模式 - 需要提醒！")
             DiagnosticsStore.recordJobCheck("手动模式：未完成 -> 提醒")
-            val notificationHelper = NotificationHelper(applicationContext)
-            notificationHelper.showReminder(completedCount)
+            AlarmService.startAlarm(applicationContext, periodIndex = currentPeriod.signIndex)
             ReminderCoordinator.markTriggered(applicationContext, currentPeriod.signIndex, "Job")
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(applicationContext, currentPeriod.signIndex)
             println("[DakaJobService] 手动模式 - 已记录提醒时段: ${currentDate}_${currentPeriod.signIndex}")
         } else {
             println("[DakaJobService] 手动模式 - 当前时段已完成，不需要提醒")

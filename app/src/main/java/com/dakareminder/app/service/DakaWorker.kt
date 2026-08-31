@@ -81,11 +81,9 @@ class DakaWorker(
             println("[DakaWorker] 需要提醒！")
             DiagnosticsStore.recordWorkerCheck("未完成 -> 提醒")
 
-            // 计算已完成的时段数量
-            val completedCount = records.count { it.completed }
-            val notificationHelper = NotificationHelper(context)
-            notificationHelper.showReminder(completedCount)
+            AlarmService.startAlarm(context, periodIndex = currentPeriod.signIndex)
             ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
+            com.dakareminder.app.util.ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
         } else {
             println("[DakaWorker] 当前时段已完成，不需要提醒")
             DiagnosticsStore.recordWorkerCheck("已完成 -> 不提醒")

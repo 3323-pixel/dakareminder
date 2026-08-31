@@ -104,7 +104,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             println("[AlarmReceiver] 需要提醒！触发闹钟服务")
             DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
-            AlarmService.startAlarm(context)
+            AlarmService.startAlarm(context, periodIndex = periodIndex)
             ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
             ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         } else {

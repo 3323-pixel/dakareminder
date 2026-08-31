@@ -35,6 +35,7 @@ import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.ui.theme.DakaTheme
 import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.ReminderStateRepository
+import com.dakareminder.app.util.ExactAlarmScheduler
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -55,6 +56,7 @@ class AlarmActivity : ComponentActivity() {
         val message = intent.getStringExtra(com.dakareminder.app.service.AlarmService.EXTRA_MESSAGE) ?: "请及时完成今日打卡"
         val reminderId = intent.getStringExtra(com.dakareminder.app.service.AlarmService.EXTRA_REMINDER_ID) ?: ""
         val canSnooze = intent.getBooleanExtra(com.dakareminder.app.service.AlarmService.EXTRA_CAN_SNOOZE, false)
+        val periodIndex = intent.getIntExtra(com.dakareminder.app.service.AlarmService.EXTRA_PERIOD_INDEX, -1)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -99,10 +101,10 @@ class AlarmActivity : ComponentActivity() {
                                 stopAlarmAndFinish(recordDismiss = false)
                             }
                         } else {
-                            openMiniProgramAndFinish()
+                            openMiniProgramAndFinish(periodIndex)
                         }
                     },
-                    onDismiss = { stopAlarmAndFinish() },
+                    onDismiss = { stopAlarmAndFinish(periodIndex = periodIndex) },
                     onSnooze = {
                         if (reminderId.isNotBlank()) {
                             lifecycleScope.launch {
@@ -126,13 +128,13 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun openMiniProgramAndFinish() {
+    private fun openMiniProgramAndFinish(periodIndex: Int) {
         println("[AlarmActivity] 打开微信")
         try {
             val intent = packageManager.getLaunchIntentForPackage(WECHAT_PACKAGE)
             if (intent != null) {
                 startActivity(intent)
-                stopAlarmAndFinish()
+                stopAlarmAndFinish(periodIndex = periodIndex)
             } else {
                 Toast.makeText(this, "请先安装微信", Toast.LENGTH_SHORT).show()
             }
@@ -142,7 +144,7 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun stopAlarmAndFinish(recordDismiss: Boolean = true) {
+    private fun stopAlarmAndFinish(recordDismiss: Boolean = true, periodIndex: Int = -1) {
         println("[AlarmActivity] 停止闹钟并关闭")
         lifecycleScope.launch {
             if (recordDismiss) {
@@ -150,6 +152,9 @@ class AlarmActivity : ComponentActivity() {
                 com.dakareminder.app.util.SignCacheManager.init(this@AlarmActivity)
                 com.dakareminder.app.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
                 ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
+                if (periodIndex >= 0) {
+                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(this@AlarmActivity, periodIndex)
+                }
             } else {
                 ReminderStateRepository.clearActiveSession(this@AlarmActivity)
             }

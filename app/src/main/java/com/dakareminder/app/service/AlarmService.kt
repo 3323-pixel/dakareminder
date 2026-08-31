@@ -37,7 +37,7 @@ class AlarmService : Service() {
     private val popupCheckDelayMs = 8000L
 
     companion object {
-        private const val CHANNEL_ID = "alarm_channel"
+        private const val CHANNEL_ID = "alarm_channel_v2"
         private const val NOTIFICATION_ID = 3001
         const val ACTION_START = "com.example.daka.START_ALARM"
         const val ACTION_STOP = "com.example.daka.STOP_ALARM"
@@ -240,6 +240,8 @@ class AlarmService : Service() {
             val intent = Intent(this, AlarmActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 putExtra(EXTRA_TITLE, currentTitle)
                 putExtra(EXTRA_MESSAGE, currentMessage)
@@ -360,6 +362,8 @@ class AlarmService : Service() {
         val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(EXTRA_TITLE, currentTitle)
             putExtra(EXTRA_MESSAGE, currentMessage)
@@ -412,6 +416,8 @@ class AlarmService : Service() {
         val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(EXTRA_TITLE, currentTitle)
             putExtra(EXTRA_MESSAGE, currentMessage)
@@ -425,6 +431,17 @@ class AlarmService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (notificationManager.canUseFullScreenIntent()) {
+                DiagnosticsStore.recordFullScreenPermission("已授权(提醒时检查)")
+            } else {
+                DiagnosticsStore.recordFullScreenPermission("未授权(提醒时检查)")
+                DiagnosticsStore.recordPopupResult("全屏通知权限未授权，触发悬浮窗兜底")
+                OverlayAlertService.show(this)
+            }
+        }
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(currentTitle)
@@ -436,7 +453,6 @@ class AlarmService : Service() {
             .setOnlyAlertOnce(false)
             .setFullScreenIntent(fullScreenPendingIntent, true)
 
-        val notificationManager = getSystemService(NotificationManager::class.java)
         lastAlertNotificationId = (System.currentTimeMillis() % 100000).toInt()
         notificationManager.notify(lastAlertNotificationId, builder.build())
         println("[AlarmService] 已发送全屏提醒通知 id=$lastAlertNotificationId")
@@ -446,10 +462,10 @@ class AlarmService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "打卡提醒",
+                "打卡强提醒",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "打卡提醒通知"
+                description = "用于后台、锁屏和息屏状态下弹出打卡强提醒"
                 // 禁用通知声音，只通过 MediaPlayer 播放
                 setSound(null, null)
                 enableVibration(true)

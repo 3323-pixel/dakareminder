@@ -25,6 +25,8 @@ import com.dakareminder.app.util.ExactAlarmScheduler
 import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.BuildConfig
 import com.dakareminder.app.data.TimePeriodSettings
+import com.dakareminder.app.receiver.AlarmReceiver
+import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.service.DakaWorkerScheduler
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -152,8 +154,8 @@ fun DiagnosticsCard() {
                         "自测：触发精确闹钟 period=$periodIndex"
                     }
                     DiagnosticsStore.recordSelfTest(note)
-                    val intent = Intent("com.example.daka.EXACT_ALARM").apply {
-                        setPackage(context.packageName)
+                    val intent = Intent(context, AlarmReceiver::class.java).apply {
+                        action = "com.example.daka.EXACT_ALARM"
                         putExtra("period_index", periodIndex)
                     }
                     context.sendBroadcast(intent)
@@ -162,6 +164,22 @@ fun DiagnosticsCard() {
                 modifier = Modifier.padding(top = 6.dp)
             ) {
                 Text(text = "一键自测(闹钟链路)", fontSize = 12.sp)
+            }
+
+            Button(
+                onClick = {
+                    DiagnosticsStore.init(context)
+                    DiagnosticsStore.recordSelfTest("自测：直接触发强提醒弹窗")
+                    AlarmService.startAlarm(
+                        context,
+                        title = "打卡提醒自测",
+                        message = "如果看到这个页面，说明强提醒链路可用"
+                    )
+                    Toast.makeText(context, "已触发强提醒弹窗自测", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.padding(top = 6.dp)
+            ) {
+                Text(text = "一键自测(强提醒弹窗)", fontSize = 12.sp)
             }
 
             Button(

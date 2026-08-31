@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.graphics.Color
 import android.view.View
+import com.dakareminder.app.ui.AlarmActivity
 import com.dakareminder.app.util.DiagnosticsStore
 
 class OverlayAlertService : Service() {
@@ -76,7 +77,7 @@ class OverlayAlertService : Service() {
         }
 
         val textView = TextView(this).apply {
-            text = "打卡提醒（兜底）"
+            text = "打卡提醒\n点我去确认打卡"
             textSize = 20f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#AA000000"))
@@ -87,6 +88,7 @@ class OverlayAlertService : Service() {
             setBackgroundColor(Color.parseColor("#66000000"))
             addView(textView)
             setOnClickListener {
+                openAlarmActivity()
                 hideOverlay()
             }
         }
@@ -101,7 +103,9 @@ class OverlayAlertService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
@@ -115,6 +119,21 @@ class OverlayAlertService : Service() {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             hideOverlay()
         }, 30000L)
+    }
+
+    private fun openAlarmActivity() {
+        try {
+            val intent = Intent(this, AlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            println("[OverlayAlertService] 打开提醒页面失败: ${e.message}")
+        }
     }
 
     private fun hideOverlay() {

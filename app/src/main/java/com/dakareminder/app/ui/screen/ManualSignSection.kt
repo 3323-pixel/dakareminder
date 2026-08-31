@@ -92,6 +92,12 @@ fun ManualSignPeriodItem(
     currentTime: LocalTime
 ) {
     val isInPeriod = isInPeriodRange(currentTime, record)
+    val canConfirm = !isPastPeriod(currentTime, record)
+    val actionText = when {
+        isInPeriod -> "立即打卡"
+        canConfirm -> "提前确认"
+        else -> "已过时段"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -162,14 +168,14 @@ fun ManualSignPeriodItem(
             } else {
                 Button(
                     onClick = onSign,
-                    enabled = isInPeriod,
+                    enabled = canConfirm,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 ) {
                     Text(
-                        text = if (isInPeriod) "立即打卡" else "未到时段",
+                        text = actionText,
                         fontSize = 14.sp
                     )
                 }
@@ -183,6 +189,16 @@ fun ManualSignPeriodItem(
  */
 private fun isInPeriodRange(currentTime: LocalTime, record: ManualSignManager.PeriodRecord): Boolean {
     return TimePeriodUtils.isInTimeRange(currentTime, record.timeRange)
+}
+
+private fun isPastPeriod(currentTime: LocalTime, record: ManualSignManager.PeriodRecord): Boolean {
+    val endText = record.timeRange.substringAfter("-", missingDelimiterValue = "").trim()
+    val parts = endText.split(":")
+    if (parts.size != 2) return false
+    val hour = parts[0].toIntOrNull() ?: return false
+    val minute = parts[1].toIntOrNull() ?: return false
+    val endTime = LocalTime.of(hour, minute)
+    return currentTime.isAfter(endTime)
 }
 
 /**

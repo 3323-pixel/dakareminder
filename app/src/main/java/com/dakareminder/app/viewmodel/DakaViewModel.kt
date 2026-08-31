@@ -224,7 +224,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestManualSign(periodIndex: Int) {
         viewModelScope.launch {
-            // 检查是否在正确的时段
             val currentTime = LocalTime.now()
             val uiPeriods = _uiState.value.timePeriods
             val periodConfig = uiPeriods.firstOrNull { it.index == periodIndex }
@@ -246,9 +245,10 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(errorMessage = "无效的时段") }
                 return@launch
             }
-            if (!period.isActive(currentTime)) {
+            val endTime = LocalTime.of(period.endHour, period.endMinute)
+            if (currentTime.isAfter(endTime)) {
                 _uiState.update { it.copy(
-                    errorMessage = "当前不在${period.name}打卡时段内（${period.startHour}:${period.startMinute.toString().padStart(2, '0')}-${period.endHour}:${period.endMinute.toString().padStart(2, '0')}）"
+                    errorMessage = "${period.name}打卡时段已结束（${period.startHour}:${period.startMinute.toString().padStart(2, '0')}-${period.endHour}:${period.endMinute.toString().padStart(2, '0')}）"
                 ) }
                 return@launch
             }

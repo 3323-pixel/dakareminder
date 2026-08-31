@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <sync-adapter xmlns:android="http://schemas.android.com/apk/res/android"
-    android:contentAuthority="com.example.daka.provider"
-    android:accountType="com.example.daka.account"
+    android:contentAuthority="com.dakareminder.app.provider"
+    android:accountType="com.dakareminder.app.account"
     android:userVisible="false"
     android:supportsUploading="false"
     android:allowParallelSyncs="false"

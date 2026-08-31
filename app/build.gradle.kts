@@ -27,8 +27,8 @@ android {
         // 29-33 上以无类型前台服务运行，见 AlarmService.startForegroundCompat
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

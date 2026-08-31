@@ -12,31 +12,37 @@ import android.os.Bundle
  */
 object DakaAccountHelper {
 
-    private const val ACCOUNT_TYPE = "com.example.daka.account"
-    private const val AUTHORITY = "com.example.daka.provider"
+    private const val ACCOUNT_TYPE = "com.dakareminder.app.account"
+    private const val AUTHORITY = "com.dakareminder.app.provider"
 
     /**
      * 添加同步账号
      */
     fun addAccount(context: Context) {
-        val accountManager = AccountManager.get(context)
-        val account = Account("打卡提醒", ACCOUNT_TYPE)
+        try {
+            val accountManager = AccountManager.get(context)
+            val account = Account("打卡提醒", ACCOUNT_TYPE)
 
-        // 检查账号是否已存在
-        if (accountManager.getAccountsByType(ACCOUNT_TYPE).isNotEmpty()) {
-            println("[DakaAccountHelper] 账号已存在")
-            return
-        }
+            // 检查账号是否已存在
+            if (accountManager.getAccountsByType(ACCOUNT_TYPE).isNotEmpty()) {
+                println("[DakaAccountHelper] 账号已存在")
+                return
+            }
 
-        // 添加账号
-        val success = accountManager.addAccountExplicitly(account, null, Bundle())
-        if (success) {
-            println("[DakaAccountHelper] 账号添加成功")
+            // 添加账号
+            val success = accountManager.addAccountExplicitly(account, null, Bundle())
+            if (success) {
+                println("[DakaAccountHelper] 账号添加成功")
 
-            // 设置定期同步
-            setPeriodicSync(context, account)
-        } else {
-            println("[DakaAccountHelper] 账号添加失败")
+                // 设置定期同步
+                setPeriodicSync(context, account)
+            } else {
+                println("[DakaAccountHelper] 账号添加失败")
+            }
+        } catch (e: SecurityException) {
+            println("[DakaAccountHelper] 账号同步权限受限，跳过账号保活: ${e.message}")
+        } catch (e: Exception) {
+            println("[DakaAccountHelper] 添加同步账号异常，跳过账号保活: ${e.message}")
         }
     }
 
@@ -69,12 +75,16 @@ object DakaAccountHelper {
      * 立即触发同步
      */
     fun triggerSync(context: Context) {
-        val accountManager = AccountManager.get(context)
-        val accounts = accountManager.getAccountsByType(ACCOUNT_TYPE)
+        try {
+            val accountManager = AccountManager.get(context)
+            val accounts = accountManager.getAccountsByType(ACCOUNT_TYPE)
 
-        if (accounts.isNotEmpty()) {
-            ContentResolver.requestSync(accounts[0], AUTHORITY, Bundle())
-            println("[DakaAccountHelper] 手动触发同步")
+            if (accounts.isNotEmpty()) {
+                ContentResolver.requestSync(accounts[0], AUTHORITY, Bundle())
+                println("[DakaAccountHelper] 手动触发同步")
+            }
+        } catch (e: Exception) {
+            println("[DakaAccountHelper] 触发同步异常: ${e.message}")
         }
     }
 
@@ -99,7 +109,12 @@ object DakaAccountHelper {
      * 检查账号是否存在
      */
     fun isAccountExists(context: Context): Boolean {
-        val accountManager = AccountManager.get(context)
-        return accountManager.getAccountsByType(ACCOUNT_TYPE).isNotEmpty()
+        return try {
+            val accountManager = AccountManager.get(context)
+            accountManager.getAccountsByType(ACCOUNT_TYPE).isNotEmpty()
+        } catch (e: Exception) {
+            println("[DakaAccountHelper] 检查账号异常: ${e.message}")
+            false
+        }
     }
 }

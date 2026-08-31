@@ -1,11 +1,17 @@
 package com.dakareminder.app.service
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import com.dakareminder.app.R
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -20,6 +26,8 @@ class OverlayAlertService : Service() {
     private var overlayView: View? = null
 
     companion object {
+        private const val CHANNEL_ID = "overlay_alert_channel"
+        private const val NOTIFICATION_ID = 5001
         const val ACTION_SHOW = "com.example.daka.OVERLAY_SHOW"
         const val ACTION_HIDE = "com.example.daka.OVERLAY_HIDE"
 
@@ -45,12 +53,16 @@ class OverlayAlertService : Service() {
     override fun onCreate() {
         super.onCreate()
         DiagnosticsStore.init(this)
+        createNotificationChannel()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SHOW -> showOverlay()
+            ACTION_SHOW -> {
+                startForegroundCompat(createNotification())
+                showOverlay()
+            }
             ACTION_HIDE -> hideOverlay()
         }
         return START_NOT_STICKY
@@ -110,7 +122,44 @@ class OverlayAlertService : Service() {
             windowManager?.removeView(it)
         }
         overlayView = null
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: Exception) {
+            println("[OverlayAlertService] 停止前台通知失败: ${e.message}")
+        }
         stopSelf()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "打卡提醒兜底弹窗",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "全屏提醒失败时显示悬浮窗兜底"
+                setShowBadge(false)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun createNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("打卡提醒")
+            .setContentText("正在显示兜底弹窗")
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     override fun onDestroy() {

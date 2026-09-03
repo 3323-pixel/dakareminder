@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 /**
  * 精确闘钟接收器
@@ -66,18 +67,19 @@ class AlarmReceiver : BroadcastReceiver() {
             println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
         }
 
-        // 使用 goAsync 让 BroadcastReceiver 可以执行异步操作
-        val pendingResult = goAsync()
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
+        // 先续上下一次闹钟，避免本次提醒链路中的任何异常中断后续提醒。
+        // 本地状态读取也必须在 onReceive 返回前完成，否则部分系统会在异步协程
+        // 恢复时收回精确闹钟授予的后台前台服务启动豁免。
+        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
+        try {
+            runBlocking {
                 checkAndNotify(context, periodIndex)
-            } catch (e: Exception) {
-                println("[AlarmReceiver] 异常: ${e.message}")
-                e.printStackTrace()
-            } finally {
-                pendingResult.finish()
             }
+        } catch (e: Exception) {
+            val reason = "提醒处理失败：${e.javaClass.simpleName}: ${e.message}"
+            DiagnosticsStore.recordAlarmDecision(reason)
+            println("[AlarmReceiver] $reason")
+            e.printStackTrace()
         }
     }
 
@@ -99,14 +101,12 @@ class AlarmReceiver : BroadcastReceiver() {
             val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
             if (!decision.shouldNotify) {
                 DiagnosticsStore.recordAlarmDecision(decision.reason)
-                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
                 return
             }
             println("[AlarmReceiver] 需要提醒！触发闹钟服务")
             DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
             AlarmService.startAlarm(context, periodIndex = periodIndex)
             ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
-            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         } else {
             println("[AlarmReceiver] 已完成打卡，无需提醒")
             DiagnosticsStore.recordAlarmDecision("已完成 -> 不提醒")

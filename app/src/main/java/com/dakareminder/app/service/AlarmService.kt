@@ -64,10 +64,24 @@ class AlarmService : Service() {
                 putExtra(EXTRA_CAN_SNOOZE, canSnooze)
                 putExtra(EXTRA_PERIOD_INDEX, periodIndex)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: RuntimeException) {
+                DiagnosticsStore.init(context)
+                val reason = "强提醒服务启动失败：${e.javaClass.simpleName}: ${e.message}"
+                DiagnosticsStore.recordAlarmDecision(reason)
+                println("[AlarmService] $reason")
+
+                // 后台前台服务被系统拒绝时，至少保留可见、可点击的提醒。
+                runCatching {
+                    NotificationHelper(context).showNotification(title, message)
+                }.onFailure { fallbackError ->
+                    println("[AlarmService] 普通通知兜底失败: ${fallbackError.message}")
+                }
             }
         }
 

@@ -156,7 +156,9 @@ class GuardService : Service() {
      */
     private fun sendHeartbeatToMain() {
         try {
-            val intent = Intent("com.example.daka.GUARD_HEARTBEAT")
+            val intent = Intent(this, GuardReceiver::class.java).apply {
+                action = "com.example.daka.GUARD_HEARTBEAT"
+            }
             sendBroadcast(intent)
             println("[GuardService:guard] 已发送心跳给主进程")
         } catch (e: Exception) {

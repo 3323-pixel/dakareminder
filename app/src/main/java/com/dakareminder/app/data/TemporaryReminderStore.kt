@@ -321,10 +321,6 @@ class TemporaryReminderStore(private val context: Context) {
 
     private fun scheduleReminder(reminder: TemporaryReminder) {
         DiagnosticsStore.init(context)
-        if (reminder.state == TemporaryReminder.STATE_ALERTING) {
-            DiagnosticsStore.recordTempReminderSchedule("提醒处理中，跳过重复调度: ${reminder.title}")
-            return
-        }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
             DiagnosticsStore.recordTempReminderSchedule("未授权精确闹钟，调度失败: ${reminder.title}")
@@ -343,16 +339,17 @@ class TemporaryReminderStore(private val context: Context) {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val triggerTime = reminder.getTriggerDateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        if (triggerTime <= System.currentTimeMillis()) {
+        val now = System.currentTimeMillis()
+        val triggerTime = if (reminder.state == TemporaryReminder.STATE_ALERTING) {
+            now + 15_000L
+        } else {
+            reminder.getTriggerDateTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        if (reminder.state != TemporaryReminder.STATE_ALERTING && triggerTime <= now) {
             DiagnosticsStore.recordTempReminderSchedule("触发时间已过期，未调度: ${reminder.title}")
             return
         }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
-        } else {
-            alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
-        }
+        com.dakareminder.app.util.AlarmWakeup.schedule(context, triggerTime, pendingIntent)
         val repeatText = if (reminder.isWeekly()) reminder.getDisplayRepeatText() else "单次"
         DiagnosticsStore.recordTempReminderSchedule("${reminder.title} @ ${reminder.eventDateTime().format(timeFormatter)} · ${repeatText} · 提前${reminder.advanceMinutes}分钟")
     }

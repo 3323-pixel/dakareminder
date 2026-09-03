@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.Intent
 import com.dakareminder.app.api.ServerChanApi
 import com.dakareminder.app.data.ManualSignManager
+import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.data.TimePeriodCache
 import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.util.DiagnosticsStore
 import com.dakareminder.app.util.ExactAlarmScheduler
+import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.util.SignChecker
 import com.dakareminder.app.util.ReminderCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -61,18 +64,16 @@ class AlarmReceiver : BroadcastReceiver() {
         // 常规打卡提醒闹钟 / 时段内补提醒闹钟
         DiagnosticsStore.recordAlarmReceiver(periodIndex)
 
-        if (action == "com.example.daka.EXACT_ALARM") {
-            // 仅时段开始闹钟需要重调度到明天
+        val skipReschedule = intent.getBooleanExtra("skip_reschedule", false)
+        if (action == "com.example.daka.EXACT_ALARM" && !skipReschedule) {
             ExactAlarmScheduler.rescheduleAlarmForTomorrow(context, periodIndex)
             println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
         }
 
-        // 先续上下一次闹钟，避免本次提醒链路中的任何异常中断后续提醒。
-        // 本地状态读取也必须在 onReceive 返回前完成，否则部分系统会在异步协程
-        // 恢复时收回精确闹钟授予的后台前台服务启动豁免。
-        ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         try {
             runBlocking {
+                TimePeriodCache.refresh(context)
+                SettingsCache.refresh(context)
                 checkAndNotify(context, periodIndex)
             }
         } catch (e: Exception) {
@@ -80,6 +81,7 @@ class AlarmReceiver : BroadcastReceiver() {
             DiagnosticsStore.recordAlarmDecision(reason)
             println("[AlarmReceiver] $reason")
             e.printStackTrace()
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         }
     }
 
@@ -101,12 +103,15 @@ class AlarmReceiver : BroadcastReceiver() {
             val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
             if (!decision.shouldNotify) {
                 DiagnosticsStore.recordAlarmDecision(decision.reason)
+                val lastReminded = ReminderStateRepository.getPeriodState(context, periodIndex).lastRemindedAt
+                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex, lastReminded)
                 return
             }
             println("[AlarmReceiver] 需要提醒！触发闹钟服务")
             DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
             AlarmService.startAlarm(context, periodIndex = periodIndex)
             ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         } else {
             println("[AlarmReceiver] 已完成打卡，无需提醒")
             DiagnosticsStore.recordAlarmDecision("已完成 -> 不提醒")

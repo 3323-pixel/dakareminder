@@ -14,7 +14,6 @@ import kotlinx.coroutines.launch
 class TemporaryReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_TEMP_REMINDER) return
-        val pendingResult = goAsync()
         DiagnosticsStore.init(context)
         val title = intent.getStringExtra("title") ?: "临时提醒"
         val content = buildString {
@@ -27,14 +26,18 @@ class TemporaryReminderReceiver : BroadcastReceiver() {
             }
         }
         val reminderId = intent.getStringExtra("reminder_id")
+        DiagnosticsStore.recordTempReminderFire("触发: $title")
+        AlarmService.startAlarm(context, title, content, reminderId ?: "", true)
+        val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                DiagnosticsStore.recordTempReminderFire("触发: $title")
                 if (!reminderId.isNullOrBlank()) {
                     TemporaryReminderStore(context).onReminderTriggered(reminderId)
                     ReminderStateRepository.markScheduleTriggered(context, reminderId)
                 }
-                AlarmService.startAlarm(context, title, content, reminderId ?: "", true)
+            } catch (e: Exception) {
+                println("[TemporaryReminderReceiver] 状态写入失败: ${e.message}")
+                e.printStackTrace()
             } finally {
                 pendingResult.finish()
             }

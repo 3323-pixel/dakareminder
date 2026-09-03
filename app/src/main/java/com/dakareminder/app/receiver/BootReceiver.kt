@@ -28,16 +28,22 @@ class BootReceiver : BroadcastReceiver() {
 
             println("[BootReceiver] 收到系统重调度广播: action=$action")
 
-            // 开机后启动前台服务
             val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
                 this.action = KeepAliveService.ACTION_START
             }
-            context.startForegroundService(serviceIntent)
-            println("[BootReceiver] 前台服务已启动")
+            try {
+                context.startForegroundService(serviceIntent)
+                println("[BootReceiver] 前台服务已启动")
+            } catch (e: Exception) {
+                println("[BootReceiver] 启动保活服务失败，继续重调度闹钟: ${e.message}")
+            }
 
-            // 启动账号同步
-            DakaAccountHelper.addAccount(context)
-            println("[BootReceiver] 账号同步已设置")
+            try {
+                DakaAccountHelper.addAccount(context)
+                println("[BootReceiver] 账号同步已设置")
+            } catch (e: Exception) {
+                println("[BootReceiver] 账号同步设置失败: ${e.message}")
+            }
 
             // Bug #7 fix: use goAsync + coroutine instead of runBlocking to avoid ANR
             val pendingResult = goAsync()
@@ -47,8 +53,7 @@ class BootReceiver : BroadcastReceiver() {
                     SettingsCache.refresh(context)
 
                     if (ExactAlarmScheduler.canScheduleExactAlarms(context)) {
-                        ExactAlarmScheduler.scheduleAllAlarms(context)
-                        ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(context)
+                        ExactAlarmScheduler.rescheduleAlarms(context)
                         println("[BootReceiver] 精确闹钟已调度/恢复")
                     } else {
                         println("[BootReceiver] 没有精确闹钟权限")

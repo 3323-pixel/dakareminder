@@ -65,6 +65,13 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.MyApplication" />
 
+        <activity
+            android:name=".ui.ReminderTapActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- 前台保活服务 -->
         <service
             android:name=".service.KeepAliveService"

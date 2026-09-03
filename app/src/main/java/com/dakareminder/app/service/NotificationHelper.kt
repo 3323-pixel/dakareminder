@@ -13,6 +13,7 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.dakareminder.app.MainActivity
 import com.dakareminder.app.R
+import com.dakareminder.app.ui.AlarmActivity
 
 class NotificationHelper(private val context: Context) {
 
@@ -65,6 +66,45 @@ class NotificationHelper(private val context: Context) {
             .setSound(defaultSoundUri)
             .setVibrate(longArrayOf(1000, 500, 1000, 500, 1000))
             .setContentIntent(pendingIntent)
+
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(NOTIFICATION_ID, builder.build())
+    }
+
+    fun showForcedAlarmFallback(
+        title: String,
+        message: String,
+        reminderId: String = "",
+        canSnooze: Boolean = false,
+        periodIndex: Int = -1
+    ) {
+        val intent = Intent(context, AlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            putExtra(AlarmService.EXTRA_TITLE, title)
+            putExtra(AlarmService.EXTRA_MESSAGE, message)
+            putExtra(AlarmService.EXTRA_REMINDER_ID, reminderId)
+            putExtra(AlarmService.EXTRA_CAN_SNOOZE, canSnooze)
+            putExtra(AlarmService.EXTRA_PERIOD_INDEX, periodIndex)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            2,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setFullScreenIntent(pendingIntent, true)
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.notify(NOTIFICATION_ID, builder.build())

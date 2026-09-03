@@ -10,12 +10,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.dakareminder.app.data.ManualSignManager
+import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.TimePeriodCache
 import com.dakareminder.app.util.SignChecker
 import com.dakareminder.app.util.DiagnosticsStore
-import com.dakareminder.app.util.AppConstants
 import com.dakareminder.app.util.ReminderCoordinator
-import kotlinx.coroutines.flow.first
+import com.dakareminder.app.util.ReminderStateRepository
+import com.dakareminder.app.util.ExactAlarmScheduler
 
 val Context.workerDataStore: DataStore<Preferences> by preferencesDataStore(name = "worker_cache")
 
@@ -35,6 +36,7 @@ class DakaWorker(
         try {
             DiagnosticsStore.init(context)
             TimePeriodCache.refresh(context)
+            SettingsCache.refresh(context)
             DiagnosticsStore.recordWorkerCheck("进入本地打卡记录检查")
             return checkLocalRecords()
         } catch (e: Exception) {
@@ -68,14 +70,17 @@ class DakaWorker(
         println("[DakaWorker] 当前时段: ${currentPeriod.name}, 是否完成: $isPeriodCompleted")
 
         if (!isPeriodCompleted) {
+            val intervalMinutes = SettingsCache.getCheckIntervalMinutes()
             val decision = ReminderCoordinator.evaluate(
                 context = context,
                 source = "Worker",
                 periodIndex = currentPeriod.signIndex,
-                intervalMinutes = AppConstants.CHECK_INTERVAL_MINUTES
+                intervalMinutes = intervalMinutes
             )
             if (!decision.shouldNotify) {
                 DiagnosticsStore.recordWorkerCheck(decision.reason)
+                val lastReminded = ReminderStateRepository.getPeriodState(context, currentPeriod.signIndex).lastRemindedAt
+                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, currentPeriod.signIndex, lastReminded)
                 return Result.success()
             }
             println("[DakaWorker] 需要提醒！")
@@ -83,7 +88,7 @@ class DakaWorker(
 
             AlarmService.startAlarm(context, periodIndex = currentPeriod.signIndex)
             ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
-            com.dakareminder.app.util.ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
+            ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
         } else {
             println("[DakaWorker] 当前时段已完成，不需要提醒")
             DiagnosticsStore.recordWorkerCheck("已完成 -> 不提醒")

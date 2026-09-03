@@ -147,19 +147,19 @@ fun DiagnosticsCard() {
                 onClick = {
                     DiagnosticsStore.init(context)
                     val currentPeriod = SignChecker.getCurrentPeriod(LocalTime.now(), context)
-                    val periodIndex = currentPeriod?.signIndex ?: 0
-                    val note = if (currentPeriod == null) {
-                        "自测：当前不在时段，仍触发 period=$periodIndex"
+                    if (currentPeriod == null) {
+                        DiagnosticsStore.recordSelfTest("自测：当前不在时段，未触发正式闹钟以免改写调度")
+                        Toast.makeText(context, "当前不在打卡时段，请用「强提醒弹窗」自测", Toast.LENGTH_SHORT).show()
                     } else {
-                        "自测：触发精确闹钟 period=$periodIndex"
+                        DiagnosticsStore.recordSelfTest("自测：触发补提醒链路 period=${currentPeriod.signIndex}")
+                        val intent = Intent(context, AlarmReceiver::class.java).apply {
+                            action = ExactAlarmScheduler.ACTION_FOLLOW_UP_ALARM
+                            putExtra("period_index", currentPeriod.signIndex)
+                            putExtra("skip_reschedule", true)
+                        }
+                        context.sendBroadcast(intent)
+                        Toast.makeText(context, "已触发自测（补提醒链路）", Toast.LENGTH_SHORT).show()
                     }
-                    DiagnosticsStore.recordSelfTest(note)
-                    val intent = Intent(context, AlarmReceiver::class.java).apply {
-                        action = "com.example.daka.EXACT_ALARM"
-                        putExtra("period_index", periodIndex)
-                    }
-                    context.sendBroadcast(intent)
-                    Toast.makeText(context, "已触发自测（精确闹钟链路）", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.padding(top = 6.dp)
             ) {
@@ -190,7 +190,9 @@ fun DiagnosticsCard() {
                     } else {
                         DiagnosticsStore.recordExactAlarmPermission("未授权(手动检查)")
                     }
-                    ExactAlarmScheduler.scheduleAllAlarms(context)
+                    scope.launch {
+                        ExactAlarmScheduler.rescheduleAlarms(context)
+                    }
                     Toast.makeText(context, "已重新调度精确闹钟", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.padding(top = 6.dp)

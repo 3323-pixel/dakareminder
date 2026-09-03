@@ -36,10 +36,8 @@ import androidx.compose.ui.unit.sp
 import java.time.format.DateTimeFormatter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dakareminder.app.auth.DakaAccountHelper
-import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.SettingsRepository
 import com.dakareminder.app.data.TemporaryReminderStore
-import com.dakareminder.app.data.TimePeriodCache
 import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.KeepAliveService
 import com.dakareminder.app.service.AlarmService
@@ -489,10 +487,7 @@ class MainActivity : ComponentActivity() {
         println("[MainActivity] 调度精确闹钟")
         if (ExactAlarmScheduler.canScheduleExactAlarms(this)) {
             lifecycleScope.launch {
-                TimePeriodCache.refresh(this@MainActivity)
-                SettingsCache.refresh(this@MainActivity)
-                ExactAlarmScheduler.scheduleAllAlarms(this@MainActivity)
-                ExactAlarmScheduler.scheduleFollowUpForCurrentPeriodIfNeeded(this@MainActivity)
+                ExactAlarmScheduler.rescheduleAlarms(this@MainActivity)
                 println("[MainActivity] 精确闹钟已调度")
             }
         } else {

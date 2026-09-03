@@ -3,12 +3,12 @@ package com.dakareminder.app.ui
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.*
@@ -29,34 +29,64 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.dakareminder.app.data.ManualSignManager
-import com.dakareminder.app.data.SettingsRepository
 import com.dakareminder.app.data.TemporaryReminderStore
 import com.dakareminder.app.service.AlarmService
+import com.dakareminder.app.service.OverlayAlertService
 import com.dakareminder.app.ui.theme.DakaTheme
+import com.dakareminder.app.util.ForcedAlarmPolicy
 import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.util.ExactAlarmScheduler
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class AlarmActivity : ComponentActivity() {
 
     companion object {
         private const val WECHAT_PACKAGE = "com.tencent.mm"
+        const val EXTRA_FINISH = "extra_finish"
+
+        @Volatile
+        var isInForeground: Boolean = false
+            private set
+
+        fun finishIfShowing(context: Context) {
+            if (!isInForeground) return
+            val intent = Intent(context, AlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                putExtra(EXTRA_FINISH, true)
+            }
+            context.startActivity(intent)
+        }
     }
+
+    private var reminderId: String = ""
+    private var periodIndex: Int = -1
+    private var closingByUser: Boolean = false
+    private val titleState = mutableStateOf("打卡提醒")
+    private val messageState = mutableStateOf("请及时完成今日打卡")
+    private val canSnoozeState = mutableStateOf(false)
+    private val reminderIdState = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         println("[AlarmActivity] onCreate time=${java.time.LocalDateTime.now()}")
         com.dakareminder.app.util.DiagnosticsStore.init(this)
+        applyAlarmIntent(intent)
+        if (isFinishing) return
         com.dakareminder.app.util.DiagnosticsStore.recordAlarmActivityShown()
 
-        val title = intent.getStringExtra(com.dakareminder.app.service.AlarmService.EXTRA_TITLE) ?: "打卡提醒"
-        val message = intent.getStringExtra(com.dakareminder.app.service.AlarmService.EXTRA_MESSAGE) ?: "请及时完成今日打卡"
-        val reminderId = intent.getStringExtra(com.dakareminder.app.service.AlarmService.EXTRA_REMINDER_ID) ?: ""
-        val canSnooze = intent.getBooleanExtra(com.dakareminder.app.service.AlarmService.EXTRA_CAN_SNOOZE, false)
-        val periodIndex = intent.getIntExtra(com.dakareminder.app.service.AlarmService.EXTRA_PERIOD_INDEX, -1)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (reminderId.isNotBlank()) {
+                    stopAlarmAndFinish(recordDismiss = false)
+                } else {
+                    stopAlarmAndFinish(periodIndex = periodIndex)
+                }
+            }
+        })
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -81,6 +111,10 @@ class AlarmActivity : ComponentActivity() {
 
         setContent {
             var signCount by remember { mutableIntStateOf(0) }
+            val title by titleState
+            val message by messageState
+            val canSnooze by canSnoozeState
+            val currentReminderId by reminderIdState
 
             LaunchedEffect(Unit) {
                 signCount = ManualSignManager(this@AlarmActivity).getTodaySignCount()
@@ -93,11 +127,11 @@ class AlarmActivity : ComponentActivity() {
                     title = title,
                     message = message,
                     canSnooze = canSnooze,
-                    isScheduleReminder = reminderId.isNotBlank(),
+                    isScheduleReminder = currentReminderId.isNotBlank(),
                     onGoSign = {
-                        if (reminderId.isNotBlank()) {
+                        if (currentReminderId.isNotBlank()) {
                             lifecycleScope.launch {
-                                TemporaryReminderStore(this@AlarmActivity).completeReminder(reminderId)
+                                TemporaryReminderStore(this@AlarmActivity).completeReminder(currentReminderId)
                                 stopAlarmAndFinish(recordDismiss = false)
                             }
                         } else {
@@ -106,9 +140,9 @@ class AlarmActivity : ComponentActivity() {
                     },
                     onDismiss = { stopAlarmAndFinish(periodIndex = periodIndex) },
                     onSnooze = {
-                        if (reminderId.isNotBlank()) {
+                        if (currentReminderId.isNotBlank()) {
                             lifecycleScope.launch {
-                                TemporaryReminderStore(this@AlarmActivity).snoozeReminder(reminderId, 10)
+                                TemporaryReminderStore(this@AlarmActivity).snoozeReminder(currentReminderId, 10)
                                 Toast.makeText(this@AlarmActivity, "已稍后10分钟提醒", Toast.LENGTH_SHORT).show()
                                 stopAlarmAndFinish(recordDismiss = false)
                             }
@@ -119,13 +153,52 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyAlarmIntent(intent)
+        com.dakareminder.app.util.DiagnosticsStore.recordAlarmActivityShown()
+    }
+
+    private fun applyAlarmIntent(source: Intent) {
+        if (source.getBooleanExtra(EXTRA_FINISH, false)) {
+            closingByUser = true
+            finish()
+            return
+        }
+        OverlayAlertService.hide(this)
+        if (source.hasExtra(AlarmService.EXTRA_TITLE)) {
+            titleState.value = source.getStringExtra(AlarmService.EXTRA_TITLE) ?: "打卡提醒"
+        }
+        if (source.hasExtra(AlarmService.EXTRA_MESSAGE)) {
+            messageState.value = source.getStringExtra(AlarmService.EXTRA_MESSAGE) ?: "请及时完成今日打卡"
+        }
+        if (source.hasExtra(AlarmService.EXTRA_REMINDER_ID)) {
+            reminderId = source.getStringExtra(AlarmService.EXTRA_REMINDER_ID) ?: ""
+            reminderIdState.value = reminderId
+        }
+        if (source.hasExtra(AlarmService.EXTRA_CAN_SNOOZE)) {
+            canSnoozeState.value = source.getBooleanExtra(AlarmService.EXTRA_CAN_SNOOZE, false)
+        }
+        if (source.hasExtra(AlarmService.EXTRA_PERIOD_INDEX)) {
+            periodIndex = source.getIntExtra(AlarmService.EXTRA_PERIOD_INDEX, -1)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        isInForeground = true
+        OverlayAlertService.hide(this)
         println("[AlarmActivity] onResume time=${java.time.LocalDateTime.now()}")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
+    }
+
+    override fun onPause() {
+        isInForeground = false
+        super.onPause()
     }
 
     private fun openMiniProgramAndFinish(periodIndex: Int) {
@@ -145,27 +218,41 @@ class AlarmActivity : ComponentActivity() {
     }
 
     private fun stopAlarmAndFinish(recordDismiss: Boolean = true, periodIndex: Int = -1) {
+        if (closingByUser) return
+        closingByUser = true
         println("[AlarmActivity] 停止闹钟并关闭")
+        AlarmService.stopAlarm(applicationContext)
         lifecycleScope.launch {
-            if (recordDismiss) {
-                com.dakareminder.app.util.DiagnosticsStore.recordAlarmDismissTime()
-                com.dakareminder.app.util.SignCacheManager.init(this@AlarmActivity)
-                com.dakareminder.app.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
-                ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
-                if (periodIndex >= 0) {
-                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(this@AlarmActivity, periodIndex)
+            try {
+                if (recordDismiss) {
+                    com.dakareminder.app.util.DiagnosticsStore.recordAlarmDismissTime()
+                    com.dakareminder.app.util.SignCacheManager.init(this@AlarmActivity)
+                    com.dakareminder.app.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
+                    ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
+                    if (periodIndex >= 0) {
+                        val alreadyDone = ManualSignManager(this@AlarmActivity).isPeriodCompleted(periodIndex)
+                        if (!alreadyDone) {
+                            ExactAlarmScheduler.scheduleNextFollowUpAlarm(this@AlarmActivity, periodIndex)
+                        }
+                    }
+                } else {
+                    ReminderStateRepository.clearActiveSession(this@AlarmActivity)
                 }
-            } else {
-                ReminderStateRepository.clearActiveSession(this@AlarmActivity)
+            } finally {
+                finish()
             }
-            AlarmService.stopAlarm(this@AlarmActivity)
-            finish()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        AlarmService.stopAlarm(this)
+        if (ForcedAlarmPolicy.shouldStopAlarmOnActivityDestroy(
+                isChangingConfigurations = isChangingConfigurations,
+                alreadyStopped = closingByUser
+            )
+        ) {
+            AlarmService.stopAlarm(this)
+        }
     }
 }
 

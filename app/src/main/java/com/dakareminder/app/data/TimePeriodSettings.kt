@@ -283,6 +283,7 @@ class TimePeriodSettings(private val context: Context) {
         current.forEachIndexed { newIndex, period ->
             savePeriod(period.copy(index = newIndex))
         }
+        TimePeriodCache.update(current.mapIndexed { newIndex, period -> period.copy(index = newIndex) })
     }
 
     suspend fun clearAllPeriodKeys() {

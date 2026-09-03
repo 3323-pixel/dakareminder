@@ -37,8 +37,9 @@ object ReminderCoordinator {
         }
 
         val currentPeriodKey = ReminderStateRepository.periodKey(periodIndex)
-        val intervalMillis = intervalMinutes * 60 * 1000L
-        if (periodState.periodKey == currentPeriodKey && (nowMillis - periodState.lastRemindedAt) < intervalMillis) {
+        if (periodState.periodKey == currentPeriodKey &&
+            FollowUpTiming.isStillInInterval(nowMillis, periodState.lastRemindedAt, intervalMinutes)
+        ) {
             return Decision(false, "${source}：${intervalMinutes}分钟内已提醒过 -> 跳过")
         }
 

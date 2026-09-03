@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dakareminder.app.data.ManualSignManager
+import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.TimePeriodCache
 import com.dakareminder.app.data.SettingsRepository
 import com.dakareminder.app.util.AppConstants
@@ -50,7 +51,7 @@ class DakaJobService : JobService() {
             val componentName = ComponentName(context, DakaJobService::class.java)
 
             val builder = JobInfo.Builder(JOB_ID, componentName)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
                 .setPersisted(true)
                 .setRequiresDeviceIdle(false)
                 .setRequiresCharging(false)
@@ -124,6 +125,7 @@ class DakaJobService : JobService() {
         try {
             DiagnosticsStore.init(applicationContext)
             TimePeriodCache.refresh(applicationContext)
+            SettingsCache.refresh(applicationContext)
             val settingsRepository = SettingsRepository(applicationContext)
             val intervalMinutes = settingsRepository.checkIntervalMinutes.first().let { minutes ->
                 if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
@@ -179,6 +181,13 @@ class DakaJobService : JobService() {
             val decision = ReminderCoordinator.evaluate(applicationContext, "Job", currentPeriod.signIndex, intervalMinutes)
             if (!decision.shouldNotify) {
                 DiagnosticsStore.recordJobCheck(decision.reason)
+                val lastReminded = com.dakareminder.app.util.ReminderStateRepository
+                    .getPeriodState(applicationContext, currentPeriod.signIndex).lastRemindedAt
+                ExactAlarmScheduler.scheduleNextFollowUpAlarm(
+                    applicationContext,
+                    currentPeriod.signIndex,
+                    lastReminded
+                )
                 return true
             }
             println("[DakaJobService] 手动模式 - 需要提醒！")

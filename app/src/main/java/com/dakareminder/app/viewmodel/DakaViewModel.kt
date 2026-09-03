@@ -145,7 +145,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.setGuardianEnabled(enabled)
             if (enabled) {
-                ExactAlarmScheduler.scheduleAllAlarms(context)
+                ExactAlarmScheduler.rescheduleAlarms(context)
             }
         }
     }
@@ -285,6 +285,8 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     println("[DakaViewModel] 手动打卡已写入缓存: signCount=${record.totalCount}, period=${record.periodIndex}")
                     ReminderStateRepository.markPeriodCompleted(context, record.periodIndex)
                     ExactAlarmScheduler.cancelFollowUpAlarm(context, record.periodIndex)
+                    com.dakareminder.app.service.AlarmService.stopAlarm(context)
+                    com.dakareminder.app.ui.AlarmActivity.finishIfShowing(context)
 
                     // 刷新记录
                     loadManualSignRecords()
@@ -367,7 +369,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             val updatedPeriods = timePeriodSettings.getAllPeriods()
             val updatedSummary = updatedPeriods.joinToString { "${it.index}:${it.getTimeRange()}" }
             println("[DakaViewModel] 保存后时段配置: $updatedSummary")
-            ExactAlarmScheduler.scheduleAllAlarms(context)
+            ExactAlarmScheduler.rescheduleAlarms(context)
             loadManualSignRecords()
         }
     }
@@ -383,7 +385,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             val updatedPeriods = timePeriodSettings.getAllPeriods()
             val updatedSummary = updatedPeriods.joinToString { "${it.index}:${it.getTimeRange()}" }
             println("[DakaViewModel] 重置后时段配置: $updatedSummary")
-            ExactAlarmScheduler.scheduleAllAlarms(context)
+            ExactAlarmScheduler.rescheduleAlarms(context)
 
             // 如果是手动模式，刷新记录
             manualSignManager.resetNow()
@@ -410,6 +412,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(editingPeriod = config) }
             SignCacheManager.clearForPeriodChange()
             loadManualSignRecords()
+            ExactAlarmScheduler.rescheduleAlarms(context)
         }
     }
 
@@ -417,7 +420,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             timePeriodSettings.removePeriodAndReindex(period.index)
             loadTimePeriods()
-            ExactAlarmScheduler.scheduleAllAlarms(context)
+            ExactAlarmScheduler.rescheduleAlarms(context)
             SignCacheManager.clearForPeriodChange()
             loadManualSignRecords()
         }

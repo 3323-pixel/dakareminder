@@ -25,6 +25,11 @@ class OverlayAlertService : Service() {
 
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
+    private var overlayTitle: String = "打卡提醒"
+    private var overlayMessage: String = "请及时完成今日打卡"
+    private var overlayReminderId: String = ""
+    private var overlayCanSnooze: Boolean = false
+    private var overlayPeriodIndex: Int = -1
 
     companion object {
         private const val CHANNEL_ID = "overlay_alert_channel"
@@ -32,9 +37,21 @@ class OverlayAlertService : Service() {
         const val ACTION_SHOW = "com.example.daka.OVERLAY_SHOW"
         const val ACTION_HIDE = "com.example.daka.OVERLAY_HIDE"
 
-        fun show(context: Context) {
+        fun show(
+            context: Context,
+            title: String = "打卡提醒",
+            message: String = "请及时完成今日打卡",
+            reminderId: String = "",
+            canSnooze: Boolean = false,
+            periodIndex: Int = -1
+        ) {
             val intent = Intent(context, OverlayAlertService::class.java).apply {
                 action = ACTION_SHOW
+                putExtra(AlarmService.EXTRA_TITLE, title)
+                putExtra(AlarmService.EXTRA_MESSAGE, message)
+                putExtra(AlarmService.EXTRA_REMINDER_ID, reminderId)
+                putExtra(AlarmService.EXTRA_CAN_SNOOZE, canSnooze)
+                putExtra(AlarmService.EXTRA_PERIOD_INDEX, periodIndex)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -47,7 +64,7 @@ class OverlayAlertService : Service() {
             val intent = Intent(context, OverlayAlertService::class.java).apply {
                 action = ACTION_HIDE
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -59,8 +76,14 @@ class OverlayAlertService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val started = intent ?: return START_NOT_STICKY
+        when (started.action) {
             ACTION_SHOW -> {
+                overlayTitle = started.getStringExtra(AlarmService.EXTRA_TITLE) ?: "打卡提醒"
+                overlayMessage = started.getStringExtra(AlarmService.EXTRA_MESSAGE) ?: "请及时完成今日打卡"
+                overlayReminderId = started.getStringExtra(AlarmService.EXTRA_REMINDER_ID) ?: ""
+                overlayCanSnooze = started.getBooleanExtra(AlarmService.EXTRA_CAN_SNOOZE, false)
+                overlayPeriodIndex = started.getIntExtra(AlarmService.EXTRA_PERIOD_INDEX, -1)
                 startForegroundCompat(createNotification())
                 showOverlay()
             }
@@ -73,6 +96,7 @@ class OverlayAlertService : Service() {
         if (overlayView != null) return
         if (!AlarmService.canDrawOverlays(this)) {
             DiagnosticsStore.recordPopupResult("悬浮窗权限未授权，无法兜底")
+            hideOverlay()
             return
         }
 
@@ -114,11 +138,6 @@ class OverlayAlertService : Service() {
         overlayView = container
         windowManager?.addView(overlayView, params)
         DiagnosticsStore.recordPopupResult("悬浮窗兜底已显示")
-
-        // 30秒后自动关闭
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            hideOverlay()
-        }, 30000L)
     }
 
     private fun openAlarmActivity() {
@@ -129,6 +148,11 @@ class OverlayAlertService : Service() {
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                putExtra(AlarmService.EXTRA_TITLE, overlayTitle)
+                putExtra(AlarmService.EXTRA_MESSAGE, overlayMessage)
+                putExtra(AlarmService.EXTRA_REMINDER_ID, overlayReminderId)
+                putExtra(AlarmService.EXTRA_CAN_SNOOZE, overlayCanSnooze)
+                putExtra(AlarmService.EXTRA_PERIOD_INDEX, overlayPeriodIndex)
             }
             startActivity(intent)
         } catch (e: Exception) {
@@ -138,7 +162,7 @@ class OverlayAlertService : Service() {
 
     private fun hideOverlay() {
         overlayView?.let {
-            windowManager?.removeView(it)
+            runCatching { windowManager?.removeView(it) }
         }
         overlayView = null
         try {

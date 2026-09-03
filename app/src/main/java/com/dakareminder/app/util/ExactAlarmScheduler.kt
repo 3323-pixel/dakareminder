@@ -11,6 +11,7 @@ import com.dakareminder.app.receiver.AlarmReceiver
 import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.ManualSignManager
 import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.data.TimePeriodCache
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,14 @@ object ExactAlarmScheduler {
         )
     }
 
+    suspend fun rescheduleAlarms(context: Context) {
+        val appContext = context.applicationContext
+        TimePeriodCache.refresh(appContext)
+        SettingsCache.refresh(appContext)
+        scheduleAllAlarms(appContext)
+        scheduleFollowUpForCurrentPeriodIfNeeded(appContext)
+    }
+
     /**
      * 调度单个时间点的精确闹钟
      */
@@ -114,19 +123,7 @@ object ExactAlarmScheduler {
         )
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            }
+            AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
             println("[ExactAlarmScheduler] 已调度闹钟: periodIndex=$periodIndex, time=$targetDateTime, now=$now")
         } catch (e: SecurityException) {
             println("[ExactAlarmScheduler] 调度闹钟失败 (权限问题): ${e.message}")
@@ -136,7 +133,25 @@ object ExactAlarmScheduler {
     /**
      * 重新调度指定时间段的闹钟到明天
      */
-    fun scheduleNextFollowUpAlarm(context: Context, periodIndex: Int): Boolean {
+    fun scheduleNextFollowUpAlarm(
+        context: Context,
+        periodIndex: Int,
+        lastRemindedAtMillis: Long = 0L
+    ): Boolean {
+        val intervalMinutes = getCheckIntervalMinutes(context)
+        val triggerAtMillis = FollowUpTiming.nextTriggerMillis(
+            nowMillis = System.currentTimeMillis(),
+            intervalMinutes = intervalMinutes,
+            lastRemindedAt = lastRemindedAtMillis
+        )
+        return scheduleFollowUpAt(context, periodIndex, triggerAtMillis)
+    }
+
+    private fun scheduleFollowUpAt(
+        context: Context,
+        periodIndex: Int,
+        triggerAtMillis: Long
+    ): Boolean {
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -149,19 +164,16 @@ object ExactAlarmScheduler {
             DiagnosticsStore.recordFollowUpSchedule("未调度：未找到时段 period=$periodIndex")
             return false
         }
-        val now = LocalDateTime.now()
-        val periodEnd = LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute))
-        if (!now.isBefore(periodEnd)) {
+        val periodEnd = LocalDateTime.of(
+            LocalDate.now(),
+            LocalTime.of(period.endHour, period.endMinute)
+        )
+        val nextTrigger = java.time.Instant.ofEpochMilli(triggerAtMillis)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
+        if (!LocalDateTime.now().isBefore(periodEnd) || !nextTrigger.isBefore(periodEnd)) {
             cancelFollowUpAlarm(context, periodIndex)
-            DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束 period=$periodIndex")
-            return false
-        }
-
-        val intervalMinutes = getCheckIntervalMinutes(context)
-        val nextTrigger = now.plusMinutes(intervalMinutes.toLong()).withSecond(0).withNano(0)
-        if (nextTrigger.isAfter(periodEnd)) {
-            cancelFollowUpAlarm(context, periodIndex)
-            DiagnosticsStore.recordFollowUpSchedule("已取消：下次补提醒超出时段 period=$periodIndex")
+            DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束或下次补提醒超出时段 period=$periodIndex")
             return false
         }
 
@@ -175,25 +187,9 @@ object ExactAlarmScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val triggerAtMillis = nextTrigger
-            .atZone(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            }
+            AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
             CoroutineScope(Dispatchers.IO).launch {
                 ReminderStateRepository.recordNextFollowUp(
                     context,
@@ -246,7 +242,23 @@ object ExactAlarmScheduler {
             return false
         }
 
-        return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
+        val state = ReminderStateRepository.getPeriodState(context, currentPeriod.signIndex)
+        val nowMillis = System.currentTimeMillis()
+        val periodEndMillis = LocalDateTime.of(
+            LocalDate.now(),
+            LocalTime.of(currentPeriod.endHour, currentPeriod.endMinute)
+        ).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val restored = FollowUpTiming.restoreTriggerMillis(nowMillis, state.nextFollowUpAt, periodEndMillis)
+        if (restored > 0L) {
+            DiagnosticsStore.recordFollowUpSchedule("恢复已保存补提醒 period=${currentPeriod.signIndex}")
+            return scheduleFollowUpAt(context, currentPeriod.signIndex, restored)
+        }
+        val missedRetry = FollowUpTiming.missedFollowUpRetryMillis(nowMillis, state.nextFollowUpAt, periodEndMillis)
+        if (missedRetry > 0L) {
+            DiagnosticsStore.recordFollowUpSchedule("补提醒已过点，5秒后补响 period=${currentPeriod.signIndex}")
+            return scheduleFollowUpAt(context, currentPeriod.signIndex, missedRetry)
+        }
+        return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex, state.lastRemindedAt)
     }
 
     fun rescheduleAlarmForTomorrow(context: Context, periodIndex: Int) {
@@ -283,19 +295,7 @@ object ExactAlarmScheduler {
         )
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            }
+            AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
             println("[ExactAlarmScheduler] 已重新调度闹钟到明天: periodIndex=$periodIndex, time=$targetDateTime")
             DiagnosticsStore.recordExactAlarmSchedule("明天 period=$periodIndex @ ${targetDateTime.toLocalTime()}")
         } catch (e: SecurityException) {
@@ -364,19 +364,7 @@ object ExactAlarmScheduler {
             )
 
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                } else {
-                    alarmManager.setExact(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                }
+                AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
                 println("[ExactAlarmScheduler] 已调度家属通知闹钟: ${period.name}, time=$targetDateTime")
             } catch (e: SecurityException) {
                 println("[ExactAlarmScheduler] 调度家属通知闹钟失败: ${e.message}")
@@ -423,19 +411,7 @@ object ExactAlarmScheduler {
         )
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-            }
+            AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
             println("[ExactAlarmScheduler] 已重新调度家属通知闹钟到明天: periodIndex=$periodIndex, time=$targetDateTime")
         } catch (e: SecurityException) {
             println("[ExactAlarmScheduler] 重新调度家属通知闹钟失败: ${e.message}")

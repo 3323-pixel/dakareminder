@@ -13,13 +13,17 @@ import androidx.core.app.NotificationCompat
 import com.dakareminder.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.dakareminder.app.R
 import com.dakareminder.app.ui.AlarmActivity
 import com.dakareminder.app.util.DiagnosticsStore
-import com.dakareminder.app.util.ReminderStateRepository
+import com.dakareminder.app.util.ForcedAlarmPolicy
 
 class AlarmService : Service() {
 
@@ -36,10 +40,13 @@ class AlarmService : Service() {
     private var currentCanSnooze: Boolean = false
     private var currentPeriodIndex: Int = -1
     private val popupCheckDelayMs = 8000L
+    private var musicScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var musicLoadJob: Job? = null
 
     companion object {
         private const val CHANNEL_ID = "alarm_channel_v2"
         private const val NOTIFICATION_ID = 3001
+        private const val ALERT_NOTIFICATION_ID = 3002
         const val ACTION_START = "com.example.daka.START_ALARM"
         const val ACTION_STOP = "com.example.daka.STOP_ALARM"
         const val EXTRA_TITLE = "extra_title"
@@ -47,6 +54,30 @@ class AlarmService : Service() {
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_CAN_SNOOZE = "extra_can_snooze"
         const val EXTRA_PERIOD_INDEX = "extra_period_index"
+
+        @Volatile
+        var isRinging: Boolean = false
+            private set
+        @Volatile private var ringingTitle: String = "打卡提醒"
+        @Volatile private var ringingMessage: String = "请及时完成今日打卡"
+        @Volatile private var ringingReminderId: String = ""
+        @Volatile private var ringingCanSnooze: Boolean = false
+        @Volatile private var ringingPeriodIndex: Int = -1
+
+        fun ringingAlarmIntent(context: Context): Intent {
+            return Intent(context, AlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                putExtra(EXTRA_TITLE, ringingTitle)
+                putExtra(EXTRA_MESSAGE, ringingMessage)
+                putExtra(EXTRA_REMINDER_ID, ringingReminderId)
+                putExtra(EXTRA_CAN_SNOOZE, ringingCanSnooze)
+                putExtra(EXTRA_PERIOD_INDEX, ringingPeriodIndex)
+            }
+        }
 
         fun startAlarm(
             context: Context,
@@ -76,9 +107,15 @@ class AlarmService : Service() {
                 DiagnosticsStore.recordAlarmDecision(reason)
                 println("[AlarmService] $reason")
 
-                // 后台前台服务被系统拒绝时，至少保留可见、可点击的提醒。
+                // 后台前台服务被系统拒绝时，至少保留可点进提醒页的通知。
                 runCatching {
-                    NotificationHelper(context).showNotification(title, message)
+                    NotificationHelper(context).showForcedAlarmFallback(
+                        title = title,
+                        message = message,
+                        reminderId = reminderId,
+                        canSnooze = canSnooze,
+                        periodIndex = periodIndex
+                    )
                 }.onFailure { fallbackError ->
                     println("[AlarmService] 普通通知兜底失败: ${fallbackError.message}")
                 }
@@ -134,10 +171,15 @@ class AlarmService : Service() {
                 startAlarm()
             }
             ACTION_STOP -> {
-                stopAlarm(recordUserStop = true)
+                stopAlarm()
+            }
+            else -> {
+                if (intent == null) {
+                    stopSelf()
+                }
             }
         }
-        return START_NOT_STICKY
+        return START_REDELIVER_INTENT
     }
 
     private fun startAlarm() {
@@ -147,6 +189,12 @@ class AlarmService : Service() {
 
         println("[AlarmService] 启动闹钟")
         isAlarmRunning = true
+        isRinging = true
+        ringingTitle = currentTitle
+        ringingMessage = currentMessage
+        ringingReminderId = currentReminderId
+        ringingCanSnooze = currentCanSnooze
+        ringingPeriodIndex = currentPeriodIndex
         DiagnosticsStore.recordAlarmServiceStart()
         DiagnosticsStore.recordAlarmStartTime()
         println("[AlarmService] SDK=${Build.VERSION.SDK_INT}")
@@ -167,16 +215,32 @@ class AlarmService : Service() {
         // 开始柔和震动（每3秒轻震动一次）
         startGentleVibration()
 
-        // 5秒后检查是否真正弹出全屏页面
+        // 全屏页未拉起时，用悬浮窗兜底。闹钟已停则不再弹出。
         popupCheckRunnable?.let { handler.removeCallbacks(it) }
         popupCheckRunnable = Runnable {
-            val snapshot = DiagnosticsStore.getSnapshot()
-            val lastActivityTime = snapshot.alarmActivityTime
-            if (lastActivityTime != "无") {
-                DiagnosticsStore.recordPopupResult("弹窗成功")
-            } else {
+            if (!isAlarmRunning) {
+                return@Runnable
+            }
+            val shown = ForcedAlarmPolicy.activityShownThisSession(
+                DiagnosticsStore.getSnapshot().alarmActivityTime
+            )
+            if (ForcedAlarmPolicy.shouldShowOverlayFallback(isAlarmRunning, shown)) {
                 DiagnosticsStore.recordPopupResult("弹窗失败，触发悬浮窗兜底")
-                OverlayAlertService.show(this@AlarmService)
+                runCatching {
+                    OverlayAlertService.show(
+                        this@AlarmService,
+                        currentTitle,
+                        currentMessage,
+                        currentReminderId,
+                        currentCanSnooze,
+                        currentPeriodIndex
+                    )
+                }
+                    .onFailure { e ->
+                        println("[AlarmService] 悬浮窗兜底启动失败: ${e.message}")
+                    }
+            } else {
+                DiagnosticsStore.recordPopupResult("弹窗成功")
             }
         }
         handler.postDelayed(popupCheckRunnable!!, popupCheckDelayMs)
@@ -198,17 +262,23 @@ class AlarmService : Service() {
         }
     }
 
-    private fun stopAlarm(recordUserStop: Boolean = false) {
+    private fun stopAlarm() {
+        popupCheckRunnable?.let { handler.removeCallbacks(it) }
+        popupCheckRunnable = null
+        vibrationRunnable?.let { handler.removeCallbacks(it) }
+        vibrationRunnable = null
+        musicLoadJob?.cancel()
+        musicLoadJob = null
+        isRinging = false
+
+        runCatching { OverlayAlertService.hide(this) }
+        cancelAlertNotification()
+
         if (!isAlarmRunning) {
-            if (recordUserStop) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    val active = ReminderStateRepository.getActiveSession(this@AlarmService)
-                    if (active?.type == "PERIOD") {
-                        ReminderStateRepository.markPeriodDismissed(this@AlarmService, active.periodKey)
-                    } else {
-                        ReminderStateRepository.clearActiveSession(this@AlarmService)
-                    }
-                }
+            try {
+                stopSelf()
+            } catch (e: Exception) {
+                println("[AlarmService] 停止空闲服务异常: ${e.message}")
             }
             return
         }
@@ -216,40 +286,13 @@ class AlarmService : Service() {
         println("[AlarmService] 停止闹钟")
         isAlarmRunning = false
         DiagnosticsStore.recordAlarmServiceStop()
-        if (recordUserStop) {
-            CoroutineScope(Dispatchers.IO).launch {
-                val active = ReminderStateRepository.getActiveSession(this@AlarmService)
-                if (active?.type == "PERIOD") {
-                    ReminderStateRepository.markPeriodDismissed(this@AlarmService, active.periodKey)
-                } else {
-                    ReminderStateRepository.clearActiveSession(this@AlarmService)
-                }
-            }
-        }
 
-        // 停止音乐
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) {
-                    it.stop()
-                }
-                it.reset()
-                it.release()
-            }
-            mediaPlayer = null
-            println("[AlarmService] 音乐已停止")
-        } catch (e: Exception) {
-            println("[AlarmService] 停止音乐异常: ${e.message}")
-        }
+        releasePlayer()
+        println("[AlarmService] 音乐已停止")
 
-        // 停止震动
-        vibrationRunnable?.let {
-            handler.removeCallbacks(it)
-        }
         vibrator?.cancel()
         println("[AlarmService] 震动已停止")
 
-        // 停止前台服务
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -258,23 +301,18 @@ class AlarmService : Service() {
         }
     }
 
+    private fun cancelAlertNotification() {
+        runCatching {
+            getSystemService(NotificationManager::class.java).cancel(ALERT_NOTIFICATION_ID)
+        }
+        lastAlertNotificationId = 0
+    }
+
     private fun openAlarmActivity() {
         try {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             println("[AlarmService] isInteractive=${powerManager.isInteractive}")
-            val intent = Intent(this, AlarmActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                putExtra(EXTRA_TITLE, currentTitle)
-                putExtra(EXTRA_MESSAGE, currentMessage)
-                putExtra(EXTRA_REMINDER_ID, currentReminderId)
-                putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
-                putExtra(EXTRA_PERIOD_INDEX, currentPeriodIndex)
-            }
-            startActivity(intent)
+            startActivity(alarmActivityIntent())
             println("[AlarmService] 已打开提醒页面")
         } catch (e: Exception) {
             println("[AlarmService] 打开提醒页面失败: ${e.message}")
@@ -282,9 +320,60 @@ class AlarmService : Service() {
         }
     }
 
+    private fun alarmActivityIntent(): Intent {
+        return Intent(this, AlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            putExtra(EXTRA_TITLE, currentTitle)
+            putExtra(EXTRA_MESSAGE, currentMessage)
+            putExtra(EXTRA_REMINDER_ID, currentReminderId)
+            putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
+            putExtra(EXTRA_PERIOD_INDEX, currentPeriodIndex)
+        }
+    }
+
+    private fun alarmActivityPendingIntent(requestCode: Int): PendingIntent {
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            alarmActivityIntent(),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
     private fun startMusic() {
+        releasePlayer()
+        musicLoadJob?.cancel()
+        musicLoadJob = musicScope.launch {
+            val customUri = runCatching {
+                withContext(Dispatchers.IO) {
+                    SettingsRepository(this@AlarmService).alarmSoundUri.first()
+                }
+            }.getOrDefault("")
+            if (!isActive || !isAlarmRunning) return@launch
+            try {
+                if (customUri.isNotBlank()) {
+                    try {
+                        startUriMusic(Uri.parse(customUri))
+                        return@launch
+                    } catch (e: Exception) {
+                        println("[AlarmService] 自定义铃声播放失败，回退默认铃声: ${e.message}")
+                        releasePlayer()
+                    }
+                }
+                startDefaultMusic()
+            } catch (e: Exception) {
+                println("[AlarmService] 播放 MP3 失败: ${e.message}")
+                releasePlayer()
+            }
+        }
+    }
+
+    private fun releasePlayer() {
         try {
-            // 若已在播放，先停止并释放
             mediaPlayer?.let {
                 if (it.isPlaying) {
                     it.stop()
@@ -292,28 +381,10 @@ class AlarmService : Service() {
                 it.reset()
                 it.release()
             }
-            mediaPlayer = null
-
-            val customUri = runBlocking(Dispatchers.IO) {
-                SettingsRepository(this@AlarmService).alarmSoundUri.first()
-            }
-            if (customUri.isNotBlank()) {
-                try {
-                    startUriMusic(Uri.parse(customUri))
-                    return
-                } catch (e: Exception) {
-                    println("[AlarmService] 自定义铃声播放失败，回退默认铃声: ${e.message}")
-                    mediaPlayer?.release()
-                    mediaPlayer = null
-                }
-            }
-
-            startDefaultMusic()
         } catch (e: Exception) {
-            println("[AlarmService] 播放 MP3 失败: ${e.message}")
-            mediaPlayer?.release()
-            mediaPlayer = null
+            println("[AlarmService] 释放播放器异常: ${e.message}")
         }
+        mediaPlayer = null
     }
 
     private fun startUriMusic(uri: Uri) {
@@ -384,39 +455,7 @@ class AlarmService : Service() {
     }
 
     private fun createAlarmNotification(): Notification {
-        // 全屏Activity Intent
-        val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-            putExtra(EXTRA_TITLE, currentTitle)
-            putExtra(EXTRA_MESSAGE, currentMessage)
-            putExtra(EXTRA_REMINDER_ID, currentReminderId)
-            putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
-            putExtra(EXTRA_PERIOD_INDEX, currentPeriodIndex)
-        }
-
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            fullScreenIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        // 停止按钮 Intent
-        val stopIntent = Intent(this, AlarmService::class.java).apply {
-            action = ACTION_STOP
-        }
-
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            0,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
+        val alarmPendingIntent = alarmActivityPendingIntent(0)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(currentTitle)
@@ -427,46 +466,39 @@ class AlarmService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSound(null)  // 禁用通知声音
-            .setVibrate(longArrayOf(0))  // 禁用通知震动
-            .addAction(
+            .setSound(null)
+            .setVibrate(longArrayOf(0))
+            .setContentIntent(alarmPendingIntent)
+            .setFullScreenIntent(alarmPendingIntent, true)
+
+        if (ForcedAlarmPolicy.allowNotificationStopAction()) {
+            val stopIntent = Intent(this, AlarmService::class.java).apply {
+                action = ACTION_STOP
+            }
+            val stopPendingIntent = PendingIntent.getService(
+                this,
+                0,
+                stopIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "停止",
                 stopPendingIntent
             )
-            .setFullScreenIntent(fullScreenPendingIntent, true)
+        }
 
         return builder.build()
     }
 
     private fun postFullScreenAlert() {
-        val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-            putExtra(EXTRA_TITLE, currentTitle)
-            putExtra(EXTRA_MESSAGE, currentMessage)
-            putExtra(EXTRA_REMINDER_ID, currentReminderId)
-            putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
-            putExtra(EXTRA_PERIOD_INDEX, currentPeriodIndex)
-        }
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this,
-            1,
-            fullScreenIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
+        val alarmPendingIntent = alarmActivityPendingIntent(1)
         val notificationManager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 34) {
             if (notificationManager.canUseFullScreenIntent()) {
                 DiagnosticsStore.recordFullScreenPermission("已授权(提醒时检查)")
             } else {
                 DiagnosticsStore.recordFullScreenPermission("未授权(提醒时检查)")
-                DiagnosticsStore.recordPopupResult("全屏通知权限未授权，触发悬浮窗兜底")
-                OverlayAlertService.show(this)
             }
         }
 
@@ -479,11 +511,12 @@ class AlarmService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setContentIntent(alarmPendingIntent)
+            .setFullScreenIntent(alarmPendingIntent, true)
 
-        lastAlertNotificationId = (System.currentTimeMillis() % 100000).toInt()
-        notificationManager.notify(lastAlertNotificationId, builder.build())
-        println("[AlarmService] 已发送全屏提醒通知 id=$lastAlertNotificationId")
+        lastAlertNotificationId = ALERT_NOTIFICATION_ID
+        notificationManager.notify(ALERT_NOTIFICATION_ID, builder.build())
+        println("[AlarmService] 已发送全屏提醒通知 id=$ALERT_NOTIFICATION_ID")
     }
 
     private fun createNotificationChannel() {
@@ -510,6 +543,7 @@ class AlarmService : Service() {
         super.onDestroy()
         println("[AlarmService] Service 销毁")
         stopAlarm()
+        musicScope.cancel()
     }
 
     override fun onBind(intent: Intent?) = null

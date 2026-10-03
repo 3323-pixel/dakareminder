@@ -1,5 +1,6 @@
 package com.dakareminder.app.data
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -319,7 +320,14 @@ class TemporaryReminderStore(private val context: Context) {
         }
     }
 
+    suspend fun cancelAll() {
+        getAll().forEach {
+            if (!ReminderRuntime.isEnabled(context)) cancelReminder(it.id)
+        }
+    }
+
     private fun scheduleReminder(reminder: TemporaryReminder) {
+        if (!ReminderRuntime.isEnabled(context)) return
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {

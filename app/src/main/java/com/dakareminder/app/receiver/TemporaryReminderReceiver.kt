@@ -1,5 +1,6 @@
 package com.dakareminder.app.receiver
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 
 class TemporaryReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!ReminderRuntime.isEnabled(context)) return
         if (intent.action != ACTION_TEMP_REMINDER) return
         DiagnosticsStore.init(context)
         val title = intent.getStringExtra("title") ?: "临时提醒"

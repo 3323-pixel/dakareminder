@@ -1,5 +1,6 @@
 package com.dakareminder.app.service
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -45,6 +46,7 @@ class DakaJobService : JobService() {
         private val LAST_SIGN_COUNT_KEY = intPreferencesKey("last_sign_count")
         private val LAST_CHECK_DATE_KEY = stringPreferencesKey("last_check_date")
         fun scheduleJob(context: Context, intervalMinutes: Int = JOB_INTERVAL_MINUTES) {
+            if (!ReminderRuntime.isEnabled(context)) return
             val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
             jobScheduler.cancel(JOB_ID)
 
@@ -89,6 +91,7 @@ class DakaJobService : JobService() {
     }
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        if (!ReminderRuntime.isEnabled(this)) return false
         println("=== [DakaJobService] 任务开始执行 ===")
 
         // 确保前台服务正在运行
@@ -118,7 +121,7 @@ class DakaJobService : JobService() {
     override fun onStopJob(params: JobParameters?): Boolean {
         println("[DakaJobService] 任务被系统停止")
         currentJob?.cancel()
-        return true // true = 需要重新调度
+        return ReminderRuntime.isEnabled(this) // 主动关闭后不重新调度
     }
 
     private suspend fun doWork(): Boolean {
@@ -205,6 +208,7 @@ class DakaJobService : JobService() {
     }
 
     private fun ensureKeepAliveServiceRunning() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(applicationContext)) return
         try {
             val serviceIntent = Intent(applicationContext, KeepAliveService::class.java).apply {
                 action = KeepAliveService.ACTION_START

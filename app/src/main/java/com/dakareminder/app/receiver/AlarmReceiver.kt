@@ -1,5 +1,6 @@
 package com.dakareminder.app.receiver
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -27,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (!ReminderRuntime.isEnabled(context)) return
         val action = intent.action
         if (action != "com.example.daka.EXACT_ALARM" &&
             action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK &&

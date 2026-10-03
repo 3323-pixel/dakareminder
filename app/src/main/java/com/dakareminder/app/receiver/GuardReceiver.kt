@@ -1,5 +1,6 @@
 package com.dakareminder.app.receiver
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import com.dakareminder.app.service.GuardService
  */
 class GuardReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(context)) return
         when (intent.action) {
             "com.example.daka.RESTART_GUARD" -> {
                 println("[GuardReceiver] 收到重启守护进程命令")
@@ -19,7 +21,8 @@ class GuardReceiver : BroadcastReceiver() {
                     action = GuardService.ACTION_START
                 }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    context.startForegroundService(guardIntent)
+                    runCatching { context.startForegroundService(guardIntent) }
+                        .onFailure { android.util.Log.w("GuardReceiver", "系统限制守护服务重启", it) }
                 } else {
                     context.startService(guardIntent)
                 }

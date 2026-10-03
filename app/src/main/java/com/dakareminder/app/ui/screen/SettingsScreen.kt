@@ -18,6 +18,12 @@ import com.dakareminder.app.data.TimePeriodSettings
 
 @Composable
 fun SettingsScreen(
+    backgroundEnhancementEnabled: Boolean = false,
+    onToggleBackgroundEnhancement: (Boolean) -> Unit = {},
+    remindersEnabled: Boolean = true,
+    capabilitySummary: String = "",
+    onToggleReminders: (Boolean) -> Unit = {},
+    onRequestPermission: (String) -> Unit = {},
     checkIntervalMinutes: Int = 15,
     onSaveCheckIntervalMinutes: (Int) -> Unit = {},
     timePeriods: List<TimePeriodSettings.PeriodConfig> = emptyList(),
@@ -63,6 +69,28 @@ fun SettingsScreen(
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold
         )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("启用提醒", modifier = Modifier.weight(1f))
+                    Switch(checked = remindersEnabled, onCheckedChange = onToggleReminders)
+                }
+                Text("关闭后停止响铃、后台任务、同步和全部闹钟；开启后恢复未完成提醒。")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("后台增强（可选）", modifier = Modifier.weight(1f))
+                    Switch(checked = backgroundEnhancementEnabled, onCheckedChange = onToggleBackgroundEnhancement, enabled = remindersEnabled)
+                }
+                Text(capabilitySummary)
+                Text("到点弹窗需要以下权限；缺少权限可能只响铃、不弹窗。后台增强默认开启，系统与厂商限制仍需在真机验证。")
+                Text("电池设置：将打卡提醒设为不优化／不受限制；三星手机还需从休眠、深度休眠应用列表中移除。不同手机的入口名称可能不同。")
+                listOf("通知", "精确闹钟", "全屏提醒", "悬浮窗", "电池优化").forEach { permission ->
+                    OutlinedButton(onClick = { onRequestPermission(permission) }, enabled = remindersEnabled) {
+                        Text("设置$permission")
+                    }
+                }
+            }
+        }
 
         // 检查间隔设置
         Card(

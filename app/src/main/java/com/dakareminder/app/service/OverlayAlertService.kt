@@ -14,12 +14,14 @@ import androidx.core.app.NotificationCompat
 import com.dakareminder.app.R
 import android.view.Gravity
 import android.view.WindowManager
-import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.Button
 import android.widget.TextView
 import android.graphics.Color
 import android.view.View
 import com.dakareminder.app.ui.AlarmActivity
 import com.dakareminder.app.util.DiagnosticsStore
+import com.dakareminder.app.util.ReminderRuntime
 
 class OverlayAlertService : Service() {
 
@@ -45,6 +47,7 @@ class OverlayAlertService : Service() {
             canSnooze: Boolean = false,
             periodIndex: Int = -1
         ) {
+            if (!ReminderRuntime.isEnabled(context)) return
             val intent = Intent(context, OverlayAlertService::class.java).apply {
                 action = ACTION_SHOW
                 putExtra(AlarmService.EXTRA_TITLE, title)
@@ -79,6 +82,10 @@ class OverlayAlertService : Service() {
         val started = intent ?: return START_NOT_STICKY
         when (started.action) {
             ACTION_SHOW -> {
+                if (!ReminderRuntime.isEnabled(this)) {
+                    hideOverlay()
+                    return START_NOT_STICKY
+                }
                 overlayTitle = started.getStringExtra(AlarmService.EXTRA_TITLE) ?: "打卡提醒"
                 overlayMessage = started.getStringExtra(AlarmService.EXTRA_MESSAGE) ?: "请及时完成今日打卡"
                 overlayReminderId = started.getStringExtra(AlarmService.EXTRA_REMINDER_ID) ?: ""
@@ -100,44 +107,62 @@ class OverlayAlertService : Service() {
             return
         }
 
-        val textView = TextView(this).apply {
-            text = "打卡提醒\n点我去确认打卡"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#AA000000"))
-            setPadding(40, 40, 40, 40)
-        }
-
-        val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#66000000"))
-            addView(textView)
-            setOnClickListener {
-                openAlarmActivity()
-                hideOverlay()
-            }
+        val density = resources.displayMetrics.density
+        val padding = (16 * density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#EE202020"))
+            setPadding(padding, padding, padding, padding)
+            addView(TextView(this@OverlayAlertService).apply {
+                text = "$overlayTitle\n$overlayMessage"
+                textSize = 18f
+                maxLines = 4
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+            })
+            addView(Button(this@OverlayAlertService).apply {
+                text = "查看提醒"
+                setOnClickListener {
+                    openAlarmActivity()
+                }
+            })
+            addView(Button(this@OverlayAlertService).apply {
+                text = "停止本次提醒"
+                setOnClickListener {
+                    runCatching { AlarmService.stopAlarm(this@OverlayAlertService, recordDismiss = true) }
+                        .onSuccess { hideOverlay() }
+                        .onFailure { DiagnosticsStore.recordPopupResult("停止提醒失败: ${it.message}") }
+                }
+            })
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            minOf((320 * density).toInt(), resources.displayMetrics.widthPixels - padding * 2),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
                 WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (48 * density).toInt()
         }
 
-        overlayView = container
-        windowManager?.addView(overlayView, params)
-        DiagnosticsStore.recordPopupResult("悬浮窗兜底已显示")
+        try {
+            val manager = windowManager ?: error("窗口管理器不可用")
+            manager.addView(container, params)
+            overlayView = container
+            DiagnosticsStore.recordPopupResult("悬浮窗兜底已显示")
+        } catch (e: RuntimeException) {
+            DiagnosticsStore.recordPopupResult("悬浮窗添加失败: ${e.javaClass.simpleName}: ${e.message}")
+            hideOverlay()
+        }
     }
 
     private fun openAlarmActivity() {

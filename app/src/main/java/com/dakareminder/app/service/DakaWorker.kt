@@ -1,5 +1,6 @@
 package com.dakareminder.app.service
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.Context
 import android.content.Intent
 import androidx.datastore.core.DataStore
@@ -30,6 +31,7 @@ class DakaWorker(
     }
 
     override suspend fun doWork(): Result {
+        if (!ReminderRuntime.isEnabled(applicationContext)) return Result.success()
         // 确保前台服务正在运行
         ensureKeepAliveServiceRunning()
 
@@ -98,6 +100,7 @@ class DakaWorker(
     }
 
     private fun ensureKeepAliveServiceRunning() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(applicationContext)) return
         try {
             val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
                 action = KeepAliveService.ACTION_START

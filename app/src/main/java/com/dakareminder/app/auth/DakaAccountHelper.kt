@@ -1,5 +1,6 @@
 package com.dakareminder.app.auth
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
@@ -19,12 +20,14 @@ object DakaAccountHelper {
      * 添加同步账号
      */
     fun addAccount(context: Context) {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(context)) return
         try {
             val accountManager = AccountManager.get(context)
             val account = Account("打卡提醒", ACCOUNT_TYPE)
 
             // 检查账号是否已存在
             if (accountManager.getAccountsByType(ACCOUNT_TYPE).isNotEmpty()) {
+                setPeriodicSync(context, accountManager.getAccountsByType(ACCOUNT_TYPE).first())
                 println("[DakaAccountHelper] 账号已存在")
                 return
             }
@@ -75,6 +78,7 @@ object DakaAccountHelper {
      * 立即触发同步
      */
     fun triggerSync(context: Context) {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(context)) return
         try {
             val accountManager = AccountManager.get(context)
             val accounts = accountManager.getAccountsByType(ACCOUNT_TYPE)
@@ -85,6 +89,16 @@ object DakaAccountHelper {
             }
         } catch (e: Exception) {
             println("[DakaAccountHelper] 触发同步异常: ${e.message}")
+        }
+    }
+
+    fun cancelSync(context: Context) {
+        runCatching {
+            AccountManager.get(context).getAccountsByType(ACCOUNT_TYPE).forEach { account ->
+                ContentResolver.cancelSync(account, AUTHORITY)
+                ContentResolver.removePeriodicSync(account, AUTHORITY, Bundle())
+                ContentResolver.setSyncAutomatically(account, AUTHORITY, false)
+            }
         }
     }
 

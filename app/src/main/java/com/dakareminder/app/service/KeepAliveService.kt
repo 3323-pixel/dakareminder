@@ -1,5 +1,6 @@
 package com.dakareminder.app.service
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,6 +30,10 @@ class KeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) {
+            stopSelf()
+            return
+        }
         println("=== [KeepAliveService] 主进程保活服务启动 ===")
         createNotificationChannel()
         startForegroundCompat(createNotification())
@@ -49,13 +54,19 @@ class KeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            ReminderRuntime.stop(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> {
                 println("[KeepAliveService] 收到启动命令")
-            }
-            ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
             }
         }
         // START_STICKY: 服务被杀死后会自动重启
@@ -114,6 +125,7 @@ class KeepAliveService : Service() {
      * 启动守护进程服务
      */
     private fun startGuardService() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         try {
             val guardIntent = Intent(this, GuardService::class.java).apply {
                 action = GuardService.ACTION_START
@@ -129,6 +141,7 @@ class KeepAliveService : Service() {
      * 检查守护进程是否存活
      */
     private fun checkGuardService() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         try {
             val activityManager = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val runningProcesses = activityManager.runningAppProcesses ?: emptyList()
@@ -156,6 +169,7 @@ class KeepAliveService : Service() {
         super.onDestroy()
         println("[KeepAliveService] 主进程服务被销毁")
         checkRunnable?.let { handler?.removeCallbacks(it) }
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
 
         // 服务被销毁时发送广播重启
         val restartIntent = Intent(this, RestartReceiver::class.java).apply {
@@ -172,6 +186,7 @@ class KeepAliveService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         println("[KeepAliveService] 任务被移除，重新启动守护进程")
         // 任务被移除时，确保守护进程还在运行
         startGuardService()

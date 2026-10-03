@@ -30,8 +30,13 @@ class ForcedAlarmPolicyTest {
     }
 
     @Test
-    fun notificationStopAction_notAllowedOnForcedAlarm() {
-        assertFalse(ForcedAlarmPolicy.allowNotificationStopAction())
+    fun notificationStopAction_allowedWhenActivityCannotOpen() {
+        assertTrue(ForcedAlarmPolicy.allowNotificationStopAction())
+    }
+
+    @Test
+    fun ringingTimeout_isFiniteAndLimitedToTwoMinutes() {
+        org.junit.Assert.assertEquals(120_000L, ForcedAlarmPolicy.MAX_RING_DURATION_MS)
     }
 
     @Test

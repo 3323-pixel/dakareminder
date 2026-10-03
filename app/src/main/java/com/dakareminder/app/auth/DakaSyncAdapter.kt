@@ -1,5 +1,6 @@
 package com.dakareminder.app.auth
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.AbstractThreadedSyncAdapter
 import android.content.ContentProviderClient
 import android.content.Context
@@ -26,6 +27,7 @@ class DakaSyncAdapter(
         provider: ContentProviderClient?,
         syncResult: SyncResult?
     ) {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(context)) return
         println("=== [DakaSyncAdapter] 账号同步开始执行 ===")
 
         serviceScope.launch {
@@ -46,6 +48,7 @@ class DakaSyncAdapter(
     }
 
     private fun ensureKeepAliveServiceRunning() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(context)) return
         try {
             val serviceIntent = android.content.Intent(context, KeepAliveService::class.java).apply {
                 action = KeepAliveService.ACTION_START

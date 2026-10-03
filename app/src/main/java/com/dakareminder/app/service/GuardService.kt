@@ -1,5 +1,6 @@
 package com.dakareminder.app.service
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -30,6 +31,10 @@ class GuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) {
+            stopSelf()
+            return
+        }
         println("=== [GuardService:guard] 守护服务启动 ===")
         createNotificationChannel()
         startForegroundCompat(createNotification())
@@ -47,6 +52,10 @@ class GuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> {
                 println("[GuardService:guard] 收到启动命令")
@@ -112,6 +121,7 @@ class GuardService : Service() {
      * 检查主进程是否存活，如果不存在则重启
      */
     private fun checkAndRestartMainProcess() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         try {
             val activityManager = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val runningProcesses = activityManager.runningAppProcesses
@@ -139,6 +149,7 @@ class GuardService : Service() {
      * 重启主进程的前台服务
      */
     private fun restartMainProcess() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         try {
             val serviceIntent = Intent(this, KeepAliveService::class.java).apply {
                 action = KeepAliveService.ACTION_START
@@ -154,6 +165,7 @@ class GuardService : Service() {
      * 发送心跳给主进程
      */
     private fun sendHeartbeatToMain() {
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         try {
             val intent = Intent(this, GuardReceiver::class.java).apply {
                 action = "com.example.daka.GUARD_HEARTBEAT"
@@ -169,6 +181,7 @@ class GuardService : Service() {
         super.onDestroy()
         println("[GuardService:guard] 守护服务被销毁")
         checkRunnable?.let { checkHandler?.removeCallbacks(it) }
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
 
         // 守护服务被杀死时，发送显式广播重启自己
         val intent = Intent(this, GuardReceiver::class.java).apply {
@@ -179,6 +192,7 @@ class GuardService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (!ReminderRuntime.isBackgroundEnhancementEnabled(this)) return
         println("[GuardService:guard] 任务被移除")
         // 重新启动自己
         val intent = Intent(applicationContext, GuardService::class.java).apply {

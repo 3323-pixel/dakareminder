@@ -23,5 +23,7 @@ object ForcedAlarmPolicy {
         return false
     }
 
-    fun allowNotificationStopAction(): Boolean = false
+    const val MAX_RING_DURATION_MS = 2 * 60 * 1000L
+
+    fun allowNotificationStopAction(): Boolean = true
 }

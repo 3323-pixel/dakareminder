@@ -17,6 +17,7 @@ object AlarmWakeup {
     fun notificationTapOpensAlarm(alarmVisible: Boolean): Boolean = alarmVisible
 
     fun schedule(context: Context, triggerAtMillis: Long, operation: PendingIntent) {
+        if (!ReminderRuntime.isEnabled(context)) return
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val showIntent = PendingIntent.getActivity(
             context,

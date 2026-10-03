@@ -1,9 +1,9 @@
 package com.dakareminder.app.receiver
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.dakareminder.app.auth.DakaAccountHelper
 import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.SettingsRepository
 import com.dakareminder.app.data.TemporaryReminderStore
@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!ReminderRuntime.isEnabled(context)) return
         val action = intent.action
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == "android.intent.action.QUICKBOOT_POWERON" ||
@@ -28,21 +29,16 @@ class BootReceiver : BroadcastReceiver() {
 
             println("[BootReceiver] 收到系统重调度广播: action=$action")
 
-            val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
-                this.action = KeepAliveService.ACTION_START
-            }
-            try {
-                context.startForegroundService(serviceIntent)
-                println("[BootReceiver] 前台服务已启动")
-            } catch (e: Exception) {
-                println("[BootReceiver] 启动保活服务失败，继续重调度闹钟: ${e.message}")
-            }
-
-            try {
-                DakaAccountHelper.addAccount(context)
-                println("[BootReceiver] 账号同步已设置")
-            } catch (e: Exception) {
-                println("[BootReceiver] 账号同步设置失败: ${e.message}")
+            if (ReminderRuntime.isBackgroundEnhancementEnabled(context)) {
+                val serviceIntent = Intent(context, KeepAliveService::class.java).apply {
+                    this.action = KeepAliveService.ACTION_START
+                }
+                try {
+                    context.startForegroundService(serviceIntent)
+                    println("[BootReceiver] 前台服务已启动")
+                } catch (e: Exception) {
+                    println("[BootReceiver] 启动保活服务失败，继续重调度闹钟: ${e.message}")
+                }
             }
 
             // Bug #7 fix: use goAsync + coroutine instead of runBlocking to avoid ANR

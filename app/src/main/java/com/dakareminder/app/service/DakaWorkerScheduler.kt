@@ -1,5 +1,6 @@
 package com.dakareminder.app.service
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.content.Context
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -15,6 +16,7 @@ object DakaWorkerScheduler {
     private const val UNIQUE_ONE_TIME_NAME = "DakaOneTimeWorker"
 
     fun schedulePeriodicWork(context: Context, intervalMinutes: Int) {
+        if (!ReminderRuntime.isEnabled(context)) return
         DiagnosticsStore.init(context)
         val safeMinutes = if (intervalMinutes < 15) 15 else intervalMinutes
         val request = PeriodicWorkRequestBuilder<DakaWorker>(safeMinutes.toLong(), TimeUnit.MINUTES)
@@ -30,6 +32,7 @@ object DakaWorkerScheduler {
     }
 
     fun triggerOneTimeWork(context: Context) {
+        if (!ReminderRuntime.isEnabled(context)) return
         DiagnosticsStore.init(context)
         val request = OneTimeWorkRequestBuilder<DakaWorker>()
             .addTag(UNIQUE_ONE_TIME_NAME)
@@ -40,6 +43,11 @@ object DakaWorkerScheduler {
             request
         )
         DiagnosticsStore.recordWorkerSchedule("已触发一次性Worker")
+    }
+
+    fun cancelAll(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME)
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_ONE_TIME_NAME)
     }
 
     fun observeOneTimeWork(context: Context, onResult: (String) -> Unit) {

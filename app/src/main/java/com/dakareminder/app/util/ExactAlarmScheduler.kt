@@ -1,5 +1,6 @@
 package com.dakareminder.app.util
 
+import com.dakareminder.app.util.ReminderRuntime
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -40,6 +41,7 @@ object ExactAlarmScheduler {
      * 调度所有打卡时间点的精确闹钟
      */
     fun scheduleAllAlarms(context: Context) {
+        if (!ReminderRuntime.isEnabled(context)) return
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -152,6 +154,7 @@ object ExactAlarmScheduler {
         periodIndex: Int,
         triggerAtMillis: Long
     ): Boolean {
+        if (!ReminderRuntime.isEnabled(context)) return false
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -262,6 +265,7 @@ object ExactAlarmScheduler {
     }
 
     fun rescheduleAlarmForTomorrow(context: Context, periodIndex: Int) {
+        if (!ReminderRuntime.isEnabled(context)) return
         DiagnosticsStore.init(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -376,6 +380,7 @@ object ExactAlarmScheduler {
      * 重新调度指定时段的家属通知闹钟到明天
      */
     fun rescheduleGuardianAlarmForTomorrow(context: Context, periodIndex: Int) {
+        if (!ReminderRuntime.isEnabled(context)) return
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

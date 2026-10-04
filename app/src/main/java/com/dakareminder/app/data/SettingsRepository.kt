@@ -16,6 +16,8 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 class SettingsRepository(private val context: Context) {
 
     companion object {
+        const val DEFAULT_SIGN_APP_PACKAGE = "com.tencent.mm"
+        private val SIGN_APP_PACKAGE_KEY = stringPreferencesKey("sign_app_package")
         private val LAST_NOTIFIED_TIME_KEY = stringPreferencesKey("last_notified_time")
         private val CHECK_INTERVAL_MINUTES_KEY = intPreferencesKey("check_interval_minutes")
         private val GUARDIAN_ENABLED_KEY = booleanPreferencesKey("guardian_enabled")
@@ -23,6 +25,15 @@ class SettingsRepository(private val context: Context) {
         private val GUARDIAN_NAME_KEY = stringPreferencesKey("guardian_name")
         private val ALARM_SOUND_URI_KEY = stringPreferencesKey("alarm_sound_uri")
         private val ALARM_SOUND_NAME_KEY = stringPreferencesKey("alarm_sound_name")
+    }
+
+    val signAppPackage: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[SIGN_APP_PACKAGE_KEY] ?: DEFAULT_SIGN_APP_PACKAGE
+    }
+
+    suspend fun setSignAppPackage(packageName: String) {
+        require(packageName.isNotBlank())
+        context.dataStore.edit { it[SIGN_APP_PACKAGE_KEY] = packageName }
     }
 
 

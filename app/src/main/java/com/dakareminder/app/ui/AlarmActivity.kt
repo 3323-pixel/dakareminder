@@ -38,11 +38,14 @@ import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.util.ExactAlarmScheduler
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.dakareminder.app.data.SettingsRepository
 
 class AlarmActivity : ComponentActivity() {
 
     companion object {
-        private const val WECHAT_PACKAGE = "com.tencent.mm"
         const val EXTRA_FINISH = "extra_finish"
 
         @Volatile
@@ -135,7 +138,7 @@ class AlarmActivity : ComponentActivity() {
                                 stopAlarmAndFinish(recordDismiss = false)
                             }
                         } else {
-                            openMiniProgramAndFinish(periodIndex)
+                            openSignAppAndFinish(periodIndex)
                         }
                     },
                     onDismiss = { stopAlarmAndFinish(periodIndex = periodIndex) },
@@ -201,19 +204,23 @@ class AlarmActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun openMiniProgramAndFinish(periodIndex: Int) {
-        println("[AlarmActivity] 打开微信")
-        try {
-            val intent = packageManager.getLaunchIntentForPackage(WECHAT_PACKAGE)
-            if (intent != null) {
-                startActivity(intent)
-                stopAlarmAndFinish(periodIndex = periodIndex)
-            } else {
-                Toast.makeText(this, "请先安装微信", Toast.LENGTH_SHORT).show()
+    private fun openSignAppAndFinish(periodIndex: Int) {
+        lifecycleScope.launch {
+            try {
+                val selectedPackage = withContext(Dispatchers.IO) {
+                    SettingsRepository(this@AlarmActivity).signAppPackage.first()
+                }
+                val intent = packageManager.getLaunchIntentForPackage(selectedPackage)
+                if (intent != null) {
+                    startActivity(intent)
+                    stopAlarmAndFinish(periodIndex = periodIndex)
+                } else {
+                    Toast.makeText(this@AlarmActivity, "打卡应用未安装或无法打开，请在设置中重新选择", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                println("[AlarmActivity] 打开打卡应用失败: ${e.message}")
+                Toast.makeText(this@AlarmActivity, "打开打卡应用失败，请在设置中重新选择", Toast.LENGTH_LONG).show()
             }
-        } catch (e: Exception) {
-            println("[AlarmActivity] 打开微信失败: ${e.message}")
-            Toast.makeText(this, "打开微信失败", Toast.LENGTH_SHORT).show()
         }
     }
 

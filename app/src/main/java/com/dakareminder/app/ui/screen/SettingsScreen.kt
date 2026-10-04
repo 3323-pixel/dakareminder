@@ -160,6 +160,8 @@ fun SettingsScreen(
             }
         }
 
+        SignAppSettingsCard()
+
         AlarmSoundCard(
             alarmSoundName = alarmSoundName,
             hasCustomAlarmSound = alarmSoundUri.isNotBlank(),

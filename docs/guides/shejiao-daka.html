@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？ — 打卡提醒官网</title>
+  <meta name="keywords" content="社矫打卡,社矫,社区矫正打卡提醒,社矫打卡提醒软件,社矫防漏闹钟,社区矫正每天签到怕忘记,缓刑打卡,在矫通提醒,矫务通提醒" />
+  <meta name="description" content="全国各省社区矫正（社矫）打卡平台不统一，怎样防止每日人脸/定位签到漏打？本文整理 Android 与 iOS 双端社矫打卡防漏全流程，并介绍纯本地开源防漏工具「打卡提醒」如何适配全国各地社矫 App、小程序与网页平台。" />
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
+  <meta name="applicable-device" content="pc,mobile" />
+  <meta http-equiv="Cache-Control" content="no-transform" />
+  <meta http-equiv="Cache-Control" content="no-siteapp" />
+  <link rel="canonical" href="https://remind.332310086.xyz/guides/shejiao-daka.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:site_name" content="打卡提醒" />
+  <meta property="og:title" content="社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？" />
+  <meta property="og:description" content="适配全国各省社区矫正平台（独立 App / 微信支付宝小程序 / 网页 / 双机），免费纯本地社矫防漏提醒方案。" />
+  <meta property="og:url" content="https://remind.332310086.xyz/guides/shejiao-daka.html" />
+  <meta property="og:image" content="https://remind.332310086.xyz/icon.png" />
+  <link rel="icon" type="image/png" href="../icon.png" />
+  <link rel="stylesheet" href="../styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "打卡提醒官网", "item": "https://remind.332310086.xyz/" },
+          { "@type": "ListItem", "position": 2, "name": "社矫打卡防漏指南", "item": "https://remind.332310086.xyz/guides/shejiao-daka.html" }
+        ]
+      },
+      {
+        "@type": "Article",
+        "headline": "社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？",
+        "description": "面向全国社区矫正（社矫）对象及家属，详细介绍如何应对不同省份打卡平台差异、国产安卓杀后台和苹果静音键问题，实现零漏打。",
+        "datePublished": "2026-11-26",
+        "dateModified": "2026-11-26",
+        "inLanguage": "zh-CN",
+        "author": { "@type": "Organization", "name": "打卡提醒开源项目" },
+        "publisher": {
+          "@type": "Organization",
+          "name": "打卡提醒",
+          "logo": { "@type": "ImageObject", "url": "https://remind.332310086.xyz/icon.png" }
+        },
+        "mainEntityOfPage": "https://remind.332310086.xyz/guides/shejiao-daka.html"
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "全国各省的社矫打卡平台不一样，打卡提醒软件都能适配吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "可以。「打卡提醒」不绑定单一平台：Android 版可直接选择手机已装的任意地方社矫 App、微信/支付宝或自定义网页链接；iOS 版支持常用应用、苹果快捷指令桥接任意本地 App、网页链接以及“仅提醒不跳转”模式。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "国产安卓手机容易杀后台，社矫打卡闹钟怎么确保准时响？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "「打卡提醒」内置 5 项防漏权限自检清单（通知权限、精确闹钟、全屏锁屏提醒、悬浮窗兜底、关闭电池优化）与可选后台增强保活，打开设置页即可逐项核对，缺项会高亮红字一键直达开启。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "苹果 iPhone 开了静音键，社矫打卡提醒还能响铃吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "在 iOS 26 及以上系统，「打卡提醒」原生接入了苹果官方 AlarmKit 系统级闹钟，可在锁屏和静音/勿扰状态下稳定响铃；旧版 iOS 也可通过后台静音保活与 90 秒通知接力配合提醒。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="../index.html" class="brand">
+        <img src="../icon.png" alt="打卡提醒图标" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">打卡提醒</span>
+          <span class="brand-tag">Android · iOS</span>
+        </div>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="../index.html">官网首页</a>
+        <a href="huanxing-daka.html">缓刑打卡指南</a>
+        <a href="../index.html#platforms">双端设置</a>
+        <a href="../index.html#get-app" class="nav-cta">下载应用</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="guide-main">
+    <div class="container guide-container">
+      <nav class="breadcrumb" aria-label="面包屑导航">
+        <a href="../index.html">官网首页</a>
+        <span>/</span>
+        <span>社矫打卡防漏指南</span>
+      </nav>
+
+      <article class="guide-article">
+        <span class="eyebrow">社区矫正（社矫）防漏全攻略</span>
+        <h1>社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？</h1>
+        <p class="guide-lead">
+          在社区矫正（社矫）期间，各省市司法行政部门使用的打卡与信息化核查系统各有不同：有的通过微信/支付宝小程序签到，有的使用省厅独立社矫 App，还有的通过 H5 网页或专用手机打卡。不管当地用哪套官方平台，真正容易出问题的环节往往是“人忘了打”或“手机没响”。
+        </p>
+
+        <div class="guide-summary-box">
+          <strong>社矫防漏选型要点</strong>
+          <ul>
+            <li><strong>必须合法合规、不越界</strong>：只做本地强提醒，绝不接入官方接口、绝不自动代签。</li>
+            <li><strong>必须兼容本地任意打卡方式</strong>：支持地方独立 App、微信/支付宝小程序、网页链接及“双机仅提醒”模式。</li>
+            <li><strong>必须对抗误触与杀后台</strong>：未确认按间隔重响（最低 1 分钟、默认 15 分钟），关闭总开关也要 10 以内算术验证码确认，支持家属微信兜底。</li>
+          </ul>
+        </div>
+
+        <h2>一、如何适配全国各地不同的社矫打卡平台？</h2>
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th>当地官方打卡方式</th>
+                <th>Android 版配置方式</th>
+                <th>iOS 版配置方式</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>微信 / 支付宝小程序</td>
+                <td>直接选择「微信」或「支付宝」</td>
+                <td>直接选择「微信」或「支付宝」</td>
+              </tr>
+              <tr>
+                <td>各省市独立社矫 App</td>
+                <td>全机扫描列表里直接勾选该 App</td>
+                <td>使用内置「苹果快捷指令」1 步桥接拉起</td>
+              </tr>
+              <tr>
+                <td>浏览器 H5 / 网页签到</td>
+                <td>填入自定义 HTTPS 打卡网址</td>
+                <td>填入自定义 HTTPS 打卡网址</td>
+              </tr>
+              <tr>
+                <td>两部手机 / 专用监管机</td>
+                <td>开启「仅提醒，不自动跳转」模式</td>
+                <td>开启「仅提醒，不自动跳转」模式</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>二、Android 与 iOS 必做的防漏核验清单</h2>
+        <div class="guide-steps">
+          <div class="guide-step">
+            <h3>Android 手机（华为/小米/OPPO/vivo 等）</h3>
+            <p>安装「打卡提醒」后，进入首页或<strong>设置</strong>顶部的守护总览卡，确认 5 项权限全部变为绿色「已就绪」：<strong>通知权限、精确闹钟、全屏锁屏提醒、悬浮窗兜底、关闭电池优化</strong>。若手机容易清后台，可额外打开「后台增强（常驻保活）」，并在系统设置里放行自启动与锁屏显示。</p>
+          </div>
+          <div class="guide-step">
+            <h3>Apple iPhone（iOS 16+ / 推荐 iOS 26+）</h3>
+            <p>iOS 26 及以上机型授权「系统闹钟（AlarmKit）」后，到点直接由系统闹钟在锁屏响铃，可突破静音拨片与专注模式；同时建议开启通知声音、锁屏显示与后台 App 刷新，平时不要手动上滑划掉本应用。</p>
+          </div>
+          <div class="guide-step">
+            <h3>每月集中教育、公益活动与面报提醒</h3>
+            <p>除了每日早/中/晚固定社矫打卡时段，还可以在「设置 → 特殊日程」的月历中录入下个月的司法所现场报到、思想汇报提交或集中学习日期，支持提前提醒与按周重复，首页自动展示未来 7 天即将到来的日程。</p>
+          </div>
+        </div>
+
+        <h2>三、为什么建议保存 30 天本地自查记录？</h2>
+        <p>
+          很多人下午突然怀疑“我早上到底打没打过卡？”，翻记录心里发慌。「打卡提醒」会自动在手机本地保留近 30 天每个时段的精确确认时间（精确到秒），打开首页右上角「记录」一眼安心，且全部数据仅留存本机，随时保护个人隐私。
+        </p>
+
+        <div class="guide-cta-box">
+          <div>
+            <h3>立即免费获取「打卡提醒」v1.12</h3>
+            <p>纯本地零云端上传 · 锁屏中性无敏感词 · Android 正式版仅 6.0 MB（支持在线更新）</p>
+          </div>
+          <div class="guide-cta-actions">
+            <a href="../downloads/daka-v1.12-release.apk" download="daka-v1.12-release.apk" class="btn btn-primary">下载 Android 正式版 (6.0 MB)</a>
+            <a href="../index.html#get-app" class="btn btn-outline">扫码下载 / iOS 版</a>
+          </div>
+        </div>
+
+        <div class="guide-related">
+          <span>延伸阅读：</span>
+          <a href="huanxing-daka.html">缓刑打卡防漏指南：缓刑考验期每天定时打卡怕忘记怎么办？ →</a>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>打卡提醒</strong> · 纯本地防漏提醒工具（MIT License） · <a href="../index.html">返回首页</a>
+      </div>
+      <div class="footer-disclaimer">
+        免责声明：本工具仅作为辅助提醒与本地记录使用，不替代任何官方社区矫正或缓刑监管系统；一切签到结果请务必以当地官方平台实际记录为准。
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

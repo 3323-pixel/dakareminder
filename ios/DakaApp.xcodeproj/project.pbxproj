@@ -1,0 +1,476 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		FE6FC6928BB25C17EDAAAC7D /* DakaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08EF1B7CBA88B8C18CD6EA89 /* DakaApp.swift */; };
+		524326C6313E519D30B5E8CE /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF10758F72FE584FD80A9068 /* AppConstants.swift */; };
+		4B172431888EBEFA9C3B7A09 /* FollowUpTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557BF485949112230A1B2F27 /* FollowUpTiming.swift */; };
+		6CF4DA8AC898FCBDE6BC192E /* ForcedAlarmPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */; };
+		481CDD621F3232E10506D18F /* ReminderCountdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25A7E5BB844E9F426864214E /* ReminderCountdown.swift */; };
+		15723398ED6CBA7259FCC68E /* DiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */; };
+		2DE6DE38E7B63BEADFBCEC58 /* ReminderStateRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */; };
+		2394CBF4F5425BEC2AACE447 /* ReminderCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */; };
+		2B2A5976EF845CD64C903F9F /* TimePeriodSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3CDA8C0C9307428BA48333 /* TimePeriodSettings.swift */; };
+		35CA872D82C9C5AEAE5A0A90 /* SettingsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08A3C364AD5E66207B959B07 /* SettingsRepository.swift */; };
+		176C9D2CD7CB39DC02FDB0BC /* ManualSignManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54476FEEA39A58153632383 /* ManualSignManager.swift */; };
+		D1C7F0C42368C2FDCC117004 /* TemporaryReminderStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC0308F5B3CA55CEF6A86B4 /* TemporaryReminderStore.swift */; };
+		5D11A3E3C8F309EBC8105F50 /* ServerChanApi.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50B1CE9D076C32FB87C9EE2 /* ServerChanApi.swift */; };
+		FAF512D2883AFEFFF7C0F193 /* AlarmManagerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8831C28E50F9D3DA9994C3 /* AlarmManagerService.swift */; };
+		A3F433BD31A096F5B16A2158 /* KeepAliveAudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A81C54911E4477B439B9C788 /* KeepAliveAudioService.swift */; };
+		0309E9F5C2E4830562E025B9 /* SystemAlarmScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76096BDC717382A361071D4 /* SystemAlarmScheduler.swift */; };
+		E33B46DD7B99F4992ACB6E35 /* EventKitSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A1ABBB28C3E0DD7FDB0376 /* EventKitSyncService.swift */; };
+		1A5E23EB05A1CA6EA8A77BF0 /* NotificationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68AAD4797CAA1F0C349AD54 /* NotificationScheduler.swift */; };
+		778D7E0C6F032C6D436EFD5B /* DakaViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C480C74AF4518537542B253C /* DakaViewModel.swift */; };
+		8404ADE6D8603E55944E512D /* DakaTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35536A7BBC4FE6B012B21A5E /* DakaTheme.swift */; };
+		D7F729437EB2584E351FB2B2 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BC52740EEF6FC9A86C13D0 /* ContentView.swift */; };
+		81F780A5E6B3203F0DEB8CF7 /* HomeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08BF81813D9D4C42F9412FCA /* HomeScreen.swift */; };
+		F19795351CB06E71BC32A855 /* ManualSignSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CFF379C24035F43E3BB0063 /* ManualSignSection.swift */; };
+		BB8DAFBDB339EE9130619850 /* DiagnosticsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C6E57FF3D2205AA68C7B5F /* DiagnosticsCard.swift */; };
+		AD569FA9B02FA95FB288B709 /* ReminderRulesCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F89C65F319B78F1C4DF3356 /* ReminderRulesCard.swift */; };
+		9FD8A79D4BACD3F09CDF7DBF /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CC3C04CFF815706AF7213A2 /* SettingsScreen.swift */; };
+		E81A03C08BC5457EBC2228AE /* TimePeriodSettingsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1572D50093AB9E0A551D89 /* TimePeriodSettingsCard.swift */; };
+		F112EA012ABD9E3A53C268EC /* TemporaryReminderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0C1B12358EC8768B7099BD /* TemporaryReminderCard.swift */; };
+		C69C125A3DDCA2CB1FF36E1C /* AlarmScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE7A41F662F2F62E667BA537 /* AlarmScreen.swift */; };
+		AA2889B92DBA2EDE91E5F49D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D3592CACFC86544271194A02 /* Assets.xcassets */; };
+		36D5B2394708FE992BAE8F08 /* alarm.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = AAE220C734D2F9A296827C99 /* alarm.mp3 */; };
+		BA0DB9E7DC981CF88BE677F2 /* alarm_notification.caf in Resources */ = {isa = PBXBuildFile; fileRef = 31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */; };
+		179C7AF4826E24CC74988E3D /* DakaAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59E3776EFC9349EA07ED8B19 /* DakaAppTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C543068548BBAC1AC438513C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4907EFA227030F13220C7AA7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C9F45524962D088FBA96DA08;
+			remoteInfo = DakaApp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		D9730C12B890D116AC692E1F /* DakaApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DakaApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC603BF7E2B08C9B4FFBF819 /* DakaAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DakaAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AAE9BA85C649EAC333E7A1A0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = DakaApp/Info.plist; sourceTree = "<group>"; };
+		08EF1B7CBA88B8C18CD6EA89 /* DakaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DakaApp.swift"; path = "DakaApp/DakaApp.swift"; sourceTree = "<group>"; };
+		EF10758F72FE584FD80A9068 /* AppConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppConstants.swift"; path = "DakaApp/Util/AppConstants.swift"; sourceTree = "<group>"; };
+		557BF485949112230A1B2F27 /* FollowUpTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FollowUpTiming.swift"; path = "DakaApp/Util/FollowUpTiming.swift"; sourceTree = "<group>"; };
+		EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ForcedAlarmPolicy.swift"; path = "DakaApp/Util/ForcedAlarmPolicy.swift"; sourceTree = "<group>"; };
+		25A7E5BB844E9F426864214E /* ReminderCountdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderCountdown.swift"; path = "DakaApp/Util/ReminderCountdown.swift"; sourceTree = "<group>"; };
+		A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticsStore.swift"; path = "DakaApp/Util/DiagnosticsStore.swift"; sourceTree = "<group>"; };
+		DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderStateRepository.swift"; path = "DakaApp/Util/ReminderStateRepository.swift"; sourceTree = "<group>"; };
+		84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderCapability.swift"; path = "DakaApp/Util/ReminderCapability.swift"; sourceTree = "<group>"; };
+		CD3CDA8C0C9307428BA48333 /* TimePeriodSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TimePeriodSettings.swift"; path = "DakaApp/Data/TimePeriodSettings.swift"; sourceTree = "<group>"; };
+		08A3C364AD5E66207B959B07 /* SettingsRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsRepository.swift"; path = "DakaApp/Data/SettingsRepository.swift"; sourceTree = "<group>"; };
+		F54476FEEA39A58153632383 /* ManualSignManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualSignManager.swift"; path = "DakaApp/Data/ManualSignManager.swift"; sourceTree = "<group>"; };
+		6CC0308F5B3CA55CEF6A86B4 /* TemporaryReminderStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TemporaryReminderStore.swift"; path = "DakaApp/Data/TemporaryReminderStore.swift"; sourceTree = "<group>"; };
+		C50B1CE9D076C32FB87C9EE2 /* ServerChanApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ServerChanApi.swift"; path = "DakaApp/API/ServerChanApi.swift"; sourceTree = "<group>"; };
+		DC8831C28E50F9D3DA9994C3 /* AlarmManagerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AlarmManagerService.swift"; path = "DakaApp/Service/AlarmManagerService.swift"; sourceTree = "<group>"; };
+		A81C54911E4477B439B9C788 /* KeepAliveAudioService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeepAliveAudioService.swift"; path = "DakaApp/Service/KeepAliveAudioService.swift"; sourceTree = "<group>"; };
+		C76096BDC717382A361071D4 /* SystemAlarmScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SystemAlarmScheduler.swift"; path = "DakaApp/Service/SystemAlarmScheduler.swift"; sourceTree = "<group>"; };
+		50A1ABBB28C3E0DD7FDB0376 /* EventKitSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EventKitSyncService.swift"; path = "DakaApp/Service/EventKitSyncService.swift"; sourceTree = "<group>"; };
+		F68AAD4797CAA1F0C349AD54 /* NotificationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotificationScheduler.swift"; path = "DakaApp/Service/NotificationScheduler.swift"; sourceTree = "<group>"; };
+		C480C74AF4518537542B253C /* DakaViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DakaViewModel.swift"; path = "DakaApp/ViewModel/DakaViewModel.swift"; sourceTree = "<group>"; };
+		35536A7BBC4FE6B012B21A5E /* DakaTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DakaTheme.swift"; path = "DakaApp/UI/Theme/DakaTheme.swift"; sourceTree = "<group>"; };
+		29BC52740EEF6FC9A86C13D0 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView.swift"; path = "DakaApp/UI/ContentView.swift"; sourceTree = "<group>"; };
+		08BF81813D9D4C42F9412FCA /* HomeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeScreen.swift"; path = "DakaApp/UI/Screen/HomeScreen.swift"; sourceTree = "<group>"; };
+		1CFF379C24035F43E3BB0063 /* ManualSignSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualSignSection.swift"; path = "DakaApp/UI/Screen/ManualSignSection.swift"; sourceTree = "<group>"; };
+		A7C6E57FF3D2205AA68C7B5F /* DiagnosticsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticsCard.swift"; path = "DakaApp/UI/Screen/DiagnosticsCard.swift"; sourceTree = "<group>"; };
+		7F89C65F319B78F1C4DF3356 /* ReminderRulesCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderRulesCard.swift"; path = "DakaApp/UI/Screen/ReminderRulesCard.swift"; sourceTree = "<group>"; };
+		4CC3C04CFF815706AF7213A2 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsScreen.swift"; path = "DakaApp/UI/Screen/SettingsScreen.swift"; sourceTree = "<group>"; };
+		7F1572D50093AB9E0A551D89 /* TimePeriodSettingsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TimePeriodSettingsCard.swift"; path = "DakaApp/UI/Screen/TimePeriodSettingsCard.swift"; sourceTree = "<group>"; };
+		AA0C1B12358EC8768B7099BD /* TemporaryReminderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TemporaryReminderCard.swift"; path = "DakaApp/UI/Screen/TemporaryReminderCard.swift"; sourceTree = "<group>"; };
+		FE7A41F662F2F62E667BA537 /* AlarmScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AlarmScreen.swift"; path = "DakaApp/UI/Screen/AlarmScreen.swift"; sourceTree = "<group>"; };
+		D3592CACFC86544271194A02 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "DakaApp/Resources/Assets.xcassets"; sourceTree = "<group>"; };
+		AAE220C734D2F9A296827C99 /* alarm.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; name = "alarm.mp3"; path = "DakaApp/Resources/alarm.mp3"; sourceTree = "<group>"; };
+		31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */ = {isa = PBXFileReference; lastKnownFileType = audio.caf; name = "alarm_notification.caf"; path = "DakaApp/Resources/alarm_notification.caf"; sourceTree = "<group>"; };
+		59E3776EFC9349EA07ED8B19 /* DakaAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DakaAppTests.swift"; path = "DakaAppTests/DakaAppTests.swift"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		61D85E48ABD4C58BF0072A49 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9BD897F0A7DC24ECB53342F3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3C9D7F1ECE6B1C2C05B9A223 = {
+			isa = PBXGroup;
+			children = (
+				FDBDEEC77EA1DB023A30F615 /* DakaApp */,
+				616A58DA5262901E63F04149 /* DakaAppTests */,
+				5ADE8A4128725EB9150C196B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5ADE8A4128725EB9150C196B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D9730C12B890D116AC692E1F /* DakaApp.app */,
+				AC603BF7E2B08C9B4FFBF819 /* DakaAppTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FDBDEEC77EA1DB023A30F615 /* DakaApp */ = {
+			isa = PBXGroup;
+			children = (
+				AAE9BA85C649EAC333E7A1A0 /* Info.plist */,
+				08EF1B7CBA88B8C18CD6EA89 /* DakaApp.swift */,
+				EF10758F72FE584FD80A9068 /* AppConstants.swift */,
+				557BF485949112230A1B2F27 /* FollowUpTiming.swift */,
+				EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */,
+				25A7E5BB844E9F426864214E /* ReminderCountdown.swift */,
+				A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */,
+				DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */,
+				84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */,
+				CD3CDA8C0C9307428BA48333 /* TimePeriodSettings.swift */,
+				08A3C364AD5E66207B959B07 /* SettingsRepository.swift */,
+				F54476FEEA39A58153632383 /* ManualSignManager.swift */,
+				6CC0308F5B3CA55CEF6A86B4 /* TemporaryReminderStore.swift */,
+				C50B1CE9D076C32FB87C9EE2 /* ServerChanApi.swift */,
+				DC8831C28E50F9D3DA9994C3 /* AlarmManagerService.swift */,
+				A81C54911E4477B439B9C788 /* KeepAliveAudioService.swift */,
+				C76096BDC717382A361071D4 /* SystemAlarmScheduler.swift */,
+				50A1ABBB28C3E0DD7FDB0376 /* EventKitSyncService.swift */,
+				F68AAD4797CAA1F0C349AD54 /* NotificationScheduler.swift */,
+				C480C74AF4518537542B253C /* DakaViewModel.swift */,
+				35536A7BBC4FE6B012B21A5E /* DakaTheme.swift */,
+				29BC52740EEF6FC9A86C13D0 /* ContentView.swift */,
+				08BF81813D9D4C42F9412FCA /* HomeScreen.swift */,
+				1CFF379C24035F43E3BB0063 /* ManualSignSection.swift */,
+				A7C6E57FF3D2205AA68C7B5F /* DiagnosticsCard.swift */,
+				7F89C65F319B78F1C4DF3356 /* ReminderRulesCard.swift */,
+				4CC3C04CFF815706AF7213A2 /* SettingsScreen.swift */,
+				7F1572D50093AB9E0A551D89 /* TimePeriodSettingsCard.swift */,
+				AA0C1B12358EC8768B7099BD /* TemporaryReminderCard.swift */,
+				FE7A41F662F2F62E667BA537 /* AlarmScreen.swift */,
+				D3592CACFC86544271194A02 /* Assets.xcassets */,
+				AAE220C734D2F9A296827C99 /* alarm.mp3 */,
+				31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */,
+			);
+			name = DakaApp;
+			sourceTree = "<group>";
+		};
+		616A58DA5262901E63F04149 /* DakaAppTests */ = {
+			isa = PBXGroup;
+			children = (
+				59E3776EFC9349EA07ED8B19 /* DakaAppTests.swift */,
+			);
+			name = DakaAppTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		C9F45524962D088FBA96DA08 /* DakaApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B5CB73E473562139D609B498 /* Build configuration list for PBXNativeTarget "DakaApp" */;
+			buildPhases = (
+				AD7F4DA0D2B5600DAD6CC1D4 /* Sources */,
+				61D85E48ABD4C58BF0072A49 /* Frameworks */,
+				1D1DCE0D308435F6082AAF5E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DakaApp;
+			productName = DakaApp;
+			productReference = D9730C12B890D116AC692E1F /* DakaApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		385F6D1BD8E774F956FF142E /* DakaAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EEB72EF62753D58B34C0A918 /* Build configuration list for PBXNativeTarget "DakaAppTests" */;
+			buildPhases = (
+				C2C867FEB507DB914C2126B0 /* Sources */,
+				9BD897F0A7DC24ECB53342F3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				878DE43A0A30C7F7065D7DD6 /* PBXTargetDependency */,
+			);
+			name = DakaAppTests;
+			productName = DakaAppTests;
+			productReference = AC603BF7E2B08C9B4FFBF819 /* DakaAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4907EFA227030F13220C7AA7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					C9F45524962D088FBA96DA08 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					385F6D1BD8E774F956FF142E = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = C9F45524962D088FBA96DA08;
+					};
+				};
+			};
+			buildConfigurationList = DB7145DD3603231110CB2F09 /* Build configuration list for PBXProject "DakaApp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				zh_CN,
+			);
+			mainGroup = 3C9D7F1ECE6B1C2C05B9A223;
+			productRefGroup = 5ADE8A4128725EB9150C196B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C9F45524962D088FBA96DA08 /* DakaApp */,
+				385F6D1BD8E774F956FF142E /* DakaAppTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1D1DCE0D308435F6082AAF5E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA2889B92DBA2EDE91E5F49D /* Assets.xcassets in Resources */,
+				36D5B2394708FE992BAE8F08 /* alarm.mp3 in Resources */,
+				BA0DB9E7DC981CF88BE677F2 /* alarm_notification.caf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AD7F4DA0D2B5600DAD6CC1D4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FE6FC6928BB25C17EDAAAC7D /* DakaApp.swift in Sources */,
+				524326C6313E519D30B5E8CE /* AppConstants.swift in Sources */,
+				4B172431888EBEFA9C3B7A09 /* FollowUpTiming.swift in Sources */,
+				6CF4DA8AC898FCBDE6BC192E /* ForcedAlarmPolicy.swift in Sources */,
+				481CDD621F3232E10506D18F /* ReminderCountdown.swift in Sources */,
+				15723398ED6CBA7259FCC68E /* DiagnosticsStore.swift in Sources */,
+				2DE6DE38E7B63BEADFBCEC58 /* ReminderStateRepository.swift in Sources */,
+				2394CBF4F5425BEC2AACE447 /* ReminderCapability.swift in Sources */,
+				2B2A5976EF845CD64C903F9F /* TimePeriodSettings.swift in Sources */,
+				35CA872D82C9C5AEAE5A0A90 /* SettingsRepository.swift in Sources */,
+				176C9D2CD7CB39DC02FDB0BC /* ManualSignManager.swift in Sources */,
+				D1C7F0C42368C2FDCC117004 /* TemporaryReminderStore.swift in Sources */,
+				5D11A3E3C8F309EBC8105F50 /* ServerChanApi.swift in Sources */,
+				FAF512D2883AFEFFF7C0F193 /* AlarmManagerService.swift in Sources */,
+				A3F433BD31A096F5B16A2158 /* KeepAliveAudioService.swift in Sources */,
+				0309E9F5C2E4830562E025B9 /* SystemAlarmScheduler.swift in Sources */,
+				E33B46DD7B99F4992ACB6E35 /* EventKitSyncService.swift in Sources */,
+				1A5E23EB05A1CA6EA8A77BF0 /* NotificationScheduler.swift in Sources */,
+				778D7E0C6F032C6D436EFD5B /* DakaViewModel.swift in Sources */,
+				8404ADE6D8603E55944E512D /* DakaTheme.swift in Sources */,
+				D7F729437EB2584E351FB2B2 /* ContentView.swift in Sources */,
+				81F780A5E6B3203F0DEB8CF7 /* HomeScreen.swift in Sources */,
+				F19795351CB06E71BC32A855 /* ManualSignSection.swift in Sources */,
+				BB8DAFBDB339EE9130619850 /* DiagnosticsCard.swift in Sources */,
+				AD569FA9B02FA95FB288B709 /* ReminderRulesCard.swift in Sources */,
+				9FD8A79D4BACD3F09CDF7DBF /* SettingsScreen.swift in Sources */,
+				E81A03C08BC5457EBC2228AE /* TimePeriodSettingsCard.swift in Sources */,
+				F112EA012ABD9E3A53C268EC /* TemporaryReminderCard.swift in Sources */,
+				C69C125A3DDCA2CB1FF36E1C /* AlarmScreen.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C2C867FEB507DB914C2126B0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				179C7AF4826E24CC74988E3D /* DakaAppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		878DE43A0A30C7F7065D7DD6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C9F45524962D088FBA96DA08 /* DakaApp */;
+			targetProxy = C543068548BBAC1AC438513C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		802DE1098C7734EBBD8C54E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		32236ECD8266ECBC61202FA6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		0B38F9ED1AD593E0D4ABC877 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = FZGQA6S46G;
+				CURRENT_PROJECT_VERSION = 10;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DakaApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.9;
+				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7DA5DBE5927F0FAB4544E6DB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = FZGQA6S46G;
+				CURRENT_PROJECT_VERSION = 10;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DakaApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.9;
+				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9477D4671EFA6282E8240ADE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = FZGQA6S46G;
+				CURRENT_PROJECT_VERSION = 10;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.9;
+				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";
+			};
+			name = Debug;
+		};
+		FDEBD425EEA7084A19A8EA00 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = FZGQA6S46G;
+				CURRENT_PROJECT_VERSION = 10;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.9;
+				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		DB7145DD3603231110CB2F09 /* Build configuration list for PBXProject "DakaApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				802DE1098C7734EBBD8C54E9 /* Debug */,
+				32236ECD8266ECBC61202FA6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B5CB73E473562139D609B498 /* Build configuration list for PBXNativeTarget "DakaApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0B38F9ED1AD593E0D4ABC877 /* Debug */,
+				7DA5DBE5927F0FAB4544E6DB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EEB72EF62753D58B34C0A918 /* Build configuration list for PBXNativeTarget "DakaAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9477D4671EFA6282E8240ADE /* Debug */,
+				FDEBD425EEA7084A19A8EA00 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 4907EFA227030F13220C7AA7 /* Project object */;
+}

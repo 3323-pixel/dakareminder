@@ -114,6 +114,7 @@ class AlarmActivity : ComponentActivity() {
 
         setContent {
             var signCount by remember { mutableIntStateOf(0) }
+            var signButtonLabel by remember { mutableStateOf("去官方平台打卡") }
             val title by titleState
             val message by messageState
             val canSnooze by canSnoozeState
@@ -121,6 +122,14 @@ class AlarmActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 signCount = ManualSignManager(this@AlarmActivity).getTodaySignCount()
+                val target = withContext(Dispatchers.IO) {
+                    SettingsRepository(this@AlarmActivity).signAppPackage.first()
+                }
+                signButtonLabel = when {
+                    SettingsRepository.isManualOnly(target) -> "去官方平台打卡"
+                    SettingsRepository.isWebUrl(target) -> "打开打卡网页"
+                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」打卡"
+                }
                 println("[AlarmActivity] signCount=$signCount")
             }
 
@@ -129,6 +138,7 @@ class AlarmActivity : ComponentActivity() {
                     signCount = signCount,
                     title = title,
                     message = message,
+                    goSignLabel = signButtonLabel,
                     canSnooze = canSnooze,
                     isScheduleReminder = currentReminderId.isNotBlank(),
                     onGoSign = {
@@ -207,19 +217,27 @@ class AlarmActivity : ComponentActivity() {
     private fun openSignAppAndFinish(periodIndex: Int) {
         lifecycleScope.launch {
             try {
-                val selectedPackage = withContext(Dispatchers.IO) {
+                val selectedTarget = withContext(Dispatchers.IO) {
                     SettingsRepository(this@AlarmActivity).signAppPackage.first()
                 }
-                val intent = packageManager.getLaunchIntentForPackage(selectedPackage)
+                if (SettingsRepository.isManualOnly(selectedTarget)) {
+                    com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, "官方平台")
+                    Toast.makeText(this@AlarmActivity, "请自行打开当地官方打卡平台，完成后返回本应用确认", Toast.LENGTH_LONG).show()
+                    stopAlarmAndFinish(periodIndex = periodIndex)
+                    return@launch
+                }
+                val intent = SettingsRepository.createLaunchIntent(this@AlarmActivity, selectedTarget)
                 if (intent != null) {
+                    val platformName = SettingsRepository.resolveShortPlatformName(this@AlarmActivity, selectedTarget)
+                    com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, platformName)
                     startActivity(intent)
                     stopAlarmAndFinish(periodIndex = periodIndex)
                 } else {
-                    Toast.makeText(this@AlarmActivity, "打卡应用未安装或无法打开，请在设置中重新选择", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@AlarmActivity, "打卡平台未安装或无法打开，请在设置中重新选择", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                println("[AlarmActivity] 打开打卡应用失败: ${e.message}")
-                Toast.makeText(this@AlarmActivity, "打开打卡应用失败，请在设置中重新选择", Toast.LENGTH_LONG).show()
+                println("[AlarmActivity] 打开打卡平台失败: ${e.message}")
+                Toast.makeText(this@AlarmActivity, "打开打卡平台失败，请在设置中重新选择", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -268,13 +286,23 @@ fun AlarmScreen(
     signCount: Int,
     title: String,
     message: String,
+    goSignLabel: String = "去官方平台打卡",
     canSnooze: Boolean,
     isScheduleReminder: Boolean,
     onGoSign: () -> Unit,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
 ) {
-    var isAnimating by remember { mutableStateOf(false) }
+    var clockText by remember {
+        mutableStateOf(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            clockText = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+        }
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "breathe")
     val scale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
@@ -288,47 +316,71 @@ fun AlarmScreen(
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF2196F3).copy(alpha = 0.8f), Color(0xFF9C27B0).copy(alpha = 0.6f))
+                    colors = listOf(Color(0xFF2196F3).copy(alpha = 0.85f), Color(0xFF9C27B0).copy(alpha = 0.72f))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(30.dp),
-            modifier = Modifier.padding(32.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 20.dp)
         ) {
+            Surface(
+                color = Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(
+                    text = clockText,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+
             Spacer(modifier = Modifier.weight(1f))
+
             Box(
-                modifier = Modifier.size(120.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f), CircleShape),
+                modifier = Modifier.size(112.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = "🔔", fontSize = 80.sp, modifier = Modifier.scale(scale))
+                Text(text = "🔔", fontSize = 68.sp, modifier = Modifier.scale(scale))
             }
 
-            Text(text = title, fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2)
 
             if (!isScheduleReminder) {
-                Text(text = "当前已打卡 $signCount 次", fontSize = 24.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.9f))
+                Text(text = "当前已打卡 $signCount 次", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.92f))
             }
 
-            Text(text = message, fontSize = 20.sp, color = Color.White.copy(alpha = 0.8f))
+            Text(text = message, fontSize = 18.sp, color = Color.White.copy(alpha = 0.86f))
 
             Spacer(modifier = Modifier.weight(1f))
 
             Button(
                 onClick = onGoSign,
-                modifier = Modifier.fillMaxWidth().height(64.dp),
+                modifier = Modifier.fillMaxWidth().height(62.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(text = if (isScheduleReminder) "完成本次" else "去打卡", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(
+                    text = if (isScheduleReminder) "完成本次" else goSignLabel,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
             }
 
             if (canSnooze) {
                 OutlinedButton(
                     onClick = onSnooze,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -339,17 +391,13 @@ fun AlarmScreen(
             if (!isScheduleReminder) {
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.22f)),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(text = "我知道了", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
-
-    LaunchedEffect(Unit) { isAnimating = true }
 }

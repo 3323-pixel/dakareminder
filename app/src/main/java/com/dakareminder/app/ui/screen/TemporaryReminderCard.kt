@@ -5,8 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -36,6 +38,7 @@ fun TemporaryReminderCard(
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var editingReminder by remember { mutableStateOf<TemporaryReminder?>(null) }
+    var reminderToDelete by remember { mutableStateOf<TemporaryReminder?>(null) }
     var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
 
@@ -65,11 +68,15 @@ fun TemporaryReminderCard(
                     selectedMonth = selectedMonth.plusMonths(1)
                     selectedDate = null
                 },
+                onJumpToday = {
+                    selectedMonth = YearMonth.now()
+                    selectedDate = null
+                },
                 onSelectDate = { date -> selectedDate = if (selectedDate == date) null else date }
             )
 
             if (grouped.isEmpty()) {
-                Text("当前月份暂无日程提醒", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (selectedDate == null) "当前月份暂无日程提醒" else "所选日期暂无日程提醒", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             grouped.forEach { (date, items) ->
@@ -99,7 +106,7 @@ fun TemporaryReminderCard(
                                 }
                                 Row {
                                     IconButton(onClick = { editingReminder = reminder; showDialog = true }) { Icon(Icons.Default.Edit, contentDescription = "编辑") }
-                                    IconButton(onClick = { onDelete(reminder.id) }) { Icon(Icons.Default.Delete, contentDescription = "删除") }
+                                    IconButton(onClick = { reminderToDelete = reminder }) { Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
                                 }
                             }
                             if (reminder.content.isNotBlank()) Text(reminder.content, fontSize = 13.sp)
@@ -113,6 +120,23 @@ fun TemporaryReminderCard(
                 }
             }
         }
+    }
+
+    reminderToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { reminderToDelete = null },
+            title = { Text("删除日程") },
+            text = { Text("确定要删除日程「${target.title}」吗？") },
+            confirmButton = {
+                Button(onClick = {
+                    onDelete(target.id)
+                    reminderToDelete = null
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reminderToDelete = null }) { Text("取消") }
+            }
+        )
     }
 
     if (showDialog) {
@@ -159,28 +183,58 @@ private fun MonthCalendarHeader(
     selectedDate: LocalDate?,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onJumpToday: () -> Unit,
     onSelectDate: (LocalDate) -> Unit
 ) {
+    val today = remember { LocalDate.now() }
+    val todayMonth = remember { YearMonth.now() }
     val datesWithEvents = reminders.groupBy { LocalDateTime.parse(it.dateTime).toLocalDate() }
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    LaunchedEffect(selectedMonth) {
+        if (selectedMonth == todayMonth) {
+            rowState.scrollToItem((today.dayOfMonth - 3).coerceAtLeast(0))
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onPrevMonth) { Text("上月") }
-            Text(selectedMonth.toString(), fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(selectedMonth.toString(), fontWeight = FontWeight.Bold)
+                if (selectedMonth != todayMonth || selectedDate != null) {
+                    TextButton(onClick = onJumpToday, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                        Text("今天", fontSize = 12.sp)
+                    }
+                }
+            }
             TextButton(onClick = onNextMonth) { Text("下月") }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items((1..selectedMonth.lengthOfMonth()).toList()) { day ->
                 val date = selectedMonth.atDay(day)
                 val count = datesWithEvents[date]?.size ?: 0
+                val isToday = date == today
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selectedDate == date) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant)
+                        .background(
+                            when {
+                                selectedDate == date -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                isToday -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        )
                         .clickable { onSelectDate(date) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(day.toString(), fontSize = 12.sp)
+                    Text(
+                        if (isToday) "今" else day.toString(),
+                        fontSize = 12.sp,
+                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
                     Box(
                         modifier = Modifier.size(16.dp).clip(CircleShape).background(
                             if (count > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
@@ -206,7 +260,7 @@ fun TemporaryReminderDialog(
     var content by remember(initial) { mutableStateOf(initial?.content ?: "请按要求完成报告") }
     var location by remember(initial) { mutableStateOf(initial?.location ?: "") }
     var dateText by remember(initial) { mutableStateOf(initialDateTime?.toLocalDate()?.toString() ?: LocalDate.now().toString()) }
-    var timeText by remember(initial) { mutableStateOf(initialDateTime?.toLocalTime()?.withSecond(0)?.withNano(0)?.toString() ?: LocalTime.now().withSecond(0).withNano(0).toString()) }
+    var timeText by remember(initial) { mutableStateOf(initialDateTime?.toLocalTime()?.withSecond(0)?.withNano(0)?.toString() ?: LocalTime.now().plusHours(2).withSecond(0).withNano(0).toString()) }
     var advanceText by remember(initial) { mutableStateOf((initial?.advanceMinutes ?: 60).toString()) }
     var repeatType by remember(initial) { mutableStateOf(initial?.repeatType ?: TemporaryReminder.REPEAT_ONCE) }
     var weeklyDays by remember(initial) { mutableStateOf(initial?.weeklyDays?.toSet() ?: emptySet()) }
@@ -216,16 +270,19 @@ fun TemporaryReminderDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "新增日程" else "编辑日程") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("标题") })
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = title, onValueChange = { title = it; error = null }, label = { Text("标题") }, singleLine = true)
                 OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("备注") })
-                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("地点") })
+                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("地点") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = repeatType == TemporaryReminder.REPEAT_ONCE, onClick = { repeatType = TemporaryReminder.REPEAT_ONCE }, label = { Text("单次") })
                     FilterChip(selected = repeatType == TemporaryReminder.REPEAT_WEEKLY, onClick = { repeatType = TemporaryReminder.REPEAT_WEEKLY }, label = { Text("每周重复") })
                 }
                 if (repeatType == TemporaryReminder.REPEAT_ONCE) {
-                    OutlinedTextField(value = dateText, onValueChange = { dateText = it }, label = { Text("日期(YYYY-MM-DD)") })
+                    OutlinedTextField(value = dateText, onValueChange = { dateText = it; error = null }, label = { Text("日期(YYYY-MM-DD)") }, singleLine = true)
                 } else {
                     Text("重复星期", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -240,8 +297,17 @@ fun TemporaryReminderDialog(
                         }
                     }
                 }
-                OutlinedTextField(value = timeText, onValueChange = { timeText = it }, label = { Text("时间(HH:MM)") })
-                OutlinedTextField(value = advanceText, onValueChange = { advanceText = it }, label = { Text("提前分钟") })
+                OutlinedTextField(value = timeText, onValueChange = { timeText = it; error = null }, label = { Text("时间(HH:MM)") }, singleLine = true)
+                OutlinedTextField(value = advanceText, onValueChange = { advanceText = it.filter(Char::isDigit).take(4); error = null }, label = { Text("提前分钟") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "准点", 15 to "15分", 30 to "30分", 60 to "60分").forEach { (mins, lbl) ->
+                        FilterChip(
+                            selected = advanceText.toIntOrNull() == mins,
+                            onClick = { advanceText = mins.toString(); error = null },
+                            label = { Text(lbl, fontSize = 11.sp) }
+                        )
+                    }
+                }
                 if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
         },

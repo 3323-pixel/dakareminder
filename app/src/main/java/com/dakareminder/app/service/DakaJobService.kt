@@ -62,8 +62,8 @@ class DakaJobService : JobService() {
                     JobInfo.BACKOFF_POLICY_LINEAR
                 )
 
-            val safeMinutes = if (intervalMinutes < AppConstants.CHECK_INTERVAL_MINUTES) {
-                AppConstants.CHECK_INTERVAL_MINUTES
+            val safeMinutes = if (intervalMinutes < AppConstants.SYSTEM_PERIODIC_MIN_MINUTES) {
+                AppConstants.SYSTEM_PERIODIC_MIN_MINUTES
             } else {
                 intervalMinutes
             }
@@ -131,7 +131,7 @@ class DakaJobService : JobService() {
             SettingsCache.refresh(applicationContext)
             val settingsRepository = SettingsRepository(applicationContext)
             val intervalMinutes = settingsRepository.checkIntervalMinutes.first().let { minutes ->
-                if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) AppConstants.CHECK_INTERVAL_MINUTES else minutes
+                if (minutes < AppConstants.MIN_CHECK_INTERVAL_MINUTES) AppConstants.MIN_CHECK_INTERVAL_MINUTES else minutes
             }
 
             // 始终使用手动模式

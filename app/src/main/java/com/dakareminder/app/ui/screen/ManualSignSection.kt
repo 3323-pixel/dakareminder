@@ -21,15 +21,23 @@ import com.dakareminder.app.util.TimePeriodUtils
 import java.time.format.DateTimeFormatter
 import kotlin.random.Random
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import com.dakareminder.app.data.SettingsRepository
+
 /**
- * 手动打卡部分UI
+ * 今日打卡卡片（整合当前时段高亮 + 直达外部平台 + 验证码确认闭环）
  */
 @Composable
 fun ManualSignSection(
     records: List<ManualSignManager.PeriodRecord>,
     totalCount: Int,
     onSignRequest: (Int) -> Unit,
-    currentTime: LocalTime
+    currentTime: LocalTime,
+    signAppTarget: String = SettingsRepository.DEFAULT_SIGN_APP_PACKAGE,
+    onLaunchPlatform: (Int) -> Unit = {}
 ) {
     val targetCount = records.size
     Card(
@@ -41,31 +49,24 @@ fun ManualSignSection(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "手动打卡",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            // 打卡进度
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "今日进度",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "今日打卡",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Text(
                     text = "$totalCount / $targetCount",
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
-                    color = when (totalCount) {
-                        targetCount -> MaterialTheme.colorScheme.primary
-                        0 -> MaterialTheme.colorScheme.error
+                    color = when {
+                        targetCount > 0 && totalCount >= targetCount -> MaterialTheme.colorScheme.primary
+                        totalCount == 0 -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.tertiary
                     }
                 )
@@ -73,11 +74,12 @@ fun ManualSignSection(
 
             HorizontalDivider()
 
-            // 各时段打卡按钮
             records.forEach { record ->
                 ManualSignPeriodItem(
                     record = record,
                     onSign = { onSignRequest(record.periodIndex) },
+                    onLaunchPlatform = { onLaunchPlatform(record.periodIndex) },
+                    signAppTarget = signAppTarget,
                     currentTime = currentTime
                 )
             }
@@ -89,12 +91,23 @@ fun ManualSignSection(
 fun ManualSignPeriodItem(
     record: ManualSignManager.PeriodRecord,
     onSign: () -> Unit,
+    onLaunchPlatform: () -> Unit = {},
+    signAppTarget: String = SettingsRepository.DEFAULT_SIGN_APP_PACKAGE,
     currentTime: LocalTime
 ) {
+    val context = LocalContext.current
     val isInPeriod = isInPeriodRange(currentTime, record)
     val canConfirm = !isPastPeriod(currentTime, record)
+    val isManualOnly = SettingsRepository.isManualOnly(signAppTarget)
+    val goButtonText = remember(signAppTarget) {
+        when {
+            isManualOnly -> "去官方平台"
+            SettingsRepository.isWebUrl(signAppTarget) -> "打开打卡网页"
+            else -> "去${SettingsRepository.resolveShortPlatformName(context, signAppTarget)}"
+        }
+    }
     val actionText = when {
-        isInPeriod -> "立即打卡"
+        isInPeriod -> "确认已打"
         canConfirm -> "提前确认"
         else -> "已过时段"
     }
@@ -104,80 +117,104 @@ fun ManualSignPeriodItem(
         colors = CardDefaults.cardColors(
             containerColor = when {
                 record.completed -> MaterialTheme.colorScheme.primaryContainer
-                isInPeriod -> MaterialTheme.colorScheme.tertiaryContainer
+                isInPeriod -> MaterialTheme.colorScheme.errorContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
             }
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = record.periodName,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (isInPeriod && !record.completed) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiary,
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "当前时段",
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onTertiary
-                            )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = record.periodName,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (isInPeriod && !record.completed) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.error,
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = "当前时段",
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onError
+                                )
+                            }
                         }
+                    }
+
+                    Text(
+                        text = record.timeRange,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (record.completed && record.signTime != null) {
+                        Text(
+                            text = "已于 ${formatTime(record.signTime)} 确认",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
 
-                Text(
-                    text = record.timeRange,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (record.completed && record.signTime != null) {
-                    Text(
-                        text = "已于 ${formatTime(record.signTime)} 打卡",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary
+                if (record.completed) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "已完成",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp)
                     )
+                } else if (!isInPeriod || isManualOnly) {
+                    Button(
+                        onClick = onSign,
+                        enabled = canConfirm,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Text(text = actionText, fontSize = 13.sp)
+                    }
                 }
             }
 
-            if (record.completed) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = "已完成",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
-            } else {
-                Button(
-                    onClick = onSign,
-                    enabled = canConfirm,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+            if (isInPeriod && !record.completed && !isManualOnly) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = actionText,
-                        fontSize = 14.sp
-                    )
+                    OutlinedButton(
+                        onClick = onLaunchPlatform,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(text = goButtonText, fontSize = 13.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onSign,
+                        enabled = canConfirm,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(text = actionText, fontSize = 13.sp, maxLines = 1)
+                    }
                 }
             }
         }
@@ -211,22 +248,41 @@ private fun formatTime(timestamp: Long): String {
     return time.format(DateTimeFormatter.ofPattern("HH:mm"))
 }
 
+internal val CAPTCHA_PAIRS_SUM_AT_MOST_TEN: List<Pair<Int, Int>> = buildList {
+    for (a in 1..9) {
+        for (b in 1..(10 - a)) {
+            add(a to b)
+        }
+    }
+}
+
+internal fun generateCaptchaPair(random: Random = Random): Pair<Int, Int> =
+    CAPTCHA_PAIRS_SUM_AT_MOST_TEN[random.nextInt(CAPTCHA_PAIRS_SUM_AT_MOST_TEN.size)]
+
 /**
- * 验证码对话框
+ * 验证码对话框（总和严格 <= 10，支持打卡确认与关键开关防误触）
  */
 @Composable
 fun CaptchaDialog(
-    periodName: String,
+    periodName: String = "",
     onConfirm: (Int) -> Unit,
     onDismiss: () -> Unit,
-    isSubmitting: Boolean = false
+    isSubmitting: Boolean = false,
+    title: String = "打卡验证",
+    subtitle: String = if (periodName.isBlank()) "请完成以下计算题以确认打卡" else "请完成以下计算题以确认「$periodName」打卡",
+    confirmButtonText: String = "确认打卡"
 ) {
-    val num1 = remember { Random.nextInt(1, 10) }
-    val num2 = remember { Random.nextInt(1, 10) }
+    val (num1, num2) = remember { generateCaptchaPair() }
     val correctAnswer = num1 + num2
 
     var userAnswer by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(120)
+        runCatching { focusRequester.requestFocus() }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -243,18 +299,17 @@ fun CaptchaDialog(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "打卡验证",
+                    text = title,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
 
                 Text(
-                    text = "请完成以下计算题以确认打卡",
+                    text = subtitle,
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // 验证码题目
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -269,28 +324,29 @@ fun CaptchaDialog(
                     )
                 }
 
-                // 输入框
                 OutlinedTextField(
                     value = userAnswer,
-                    onValueChange = {
-                        userAnswer = it
+                    onValueChange = { raw ->
+                        userAnswer = raw.filter { it.isDigit() }.take(2)
                         showError = false
                     },
                     label = { Text("请输入答案") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
                     singleLine = true,
-                    isError = showError
+                    isError = showError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
 
                 if (showError) {
                     Text(
-                        text = "答案错误，请重试",
+                        text = "答案错误，已清空，请重新输入",
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
                 }
 
-                // 按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -309,12 +365,13 @@ fun CaptchaDialog(
                                 onConfirm(correctAnswer)
                             } else {
                                 showError = true
+                                userAnswer = ""
                             }
                         },
                         modifier = Modifier.weight(1f),
                         enabled = userAnswer.isNotEmpty() && !isSubmitting
                     ) {
-                        Text(if (isSubmitting) "提交中..." else "确认打卡")
+                        Text(if (isSubmitting) "提交中..." else confirmButtonText)
                     }
                 }
             }

@@ -90,7 +90,7 @@ class AlarmReceiver : BroadcastReceiver() {
     private suspend fun checkAndNotify(context: Context, periodIndex: Int) {
         val settingsRepository = SettingsRepository(context)
         val intervalMinutes = settingsRepository.checkIntervalMinutes.first()
-            .coerceAtLeast(com.dakareminder.app.util.AppConstants.CHECK_INTERVAL_MINUTES)
+            .coerceAtLeast(com.dakareminder.app.util.AppConstants.MIN_CHECK_INTERVAL_MINUTES)
 
         val manualSignManager = ManualSignManager(context)
         val records = manualSignManager.getTodayRecords()
@@ -164,12 +164,15 @@ class AlarmReceiver : BroadcastReceiver() {
         val title = "${displayName}${periodName}还未打卡"
         val desp = "${displayName}的${periodName}打卡时段即将结束（剩余15分钟），目前尚未完成打卡，请提醒。"
 
+        val nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
         val result = ServerChanApi.send(sendKey, title, desp)
         result.fold(
             onSuccess = {
+                settingsRepository.saveLastGuardianPushSummary("$nowStr 推送成功 · ${periodName}未打卡预警")
                 println("[AlarmReceiver] 家属通知发送成功: $title")
             },
             onFailure = { e ->
+                settingsRepository.saveLastGuardianPushSummary("$nowStr 推送失败 · ${e.message}")
                 println("[AlarmReceiver] 家属通知发送失败: ${e.message}")
             }
         )

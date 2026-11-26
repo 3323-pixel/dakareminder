@@ -22,9 +22,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.media.AudioManager
+import android.os.PowerManager
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,10 +45,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dakareminder.app.auth.DakaAccountHelper
 import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.data.SignPlatformLaunchTracker
+import com.dakareminder.app.data.TemporaryReminder
 import com.dakareminder.app.data.TemporaryReminderStore
 import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.KeepAliveService
@@ -46,9 +62,10 @@ import com.dakareminder.app.ui.screen.CaptchaDialog
 import com.dakareminder.app.ui.screen.DiagnosticsCard
 import com.dakareminder.app.ui.screen.EditPeriodDialog
 import com.dakareminder.app.ui.screen.ManualSignSection
-import com.dakareminder.app.ui.screen.ReminderRulesCard
 import com.dakareminder.app.ui.screen.SettingsScreen
 import com.dakareminder.app.ui.theme.DakaTheme
+import com.dakareminder.app.update.AppUpdateManager
+import com.dakareminder.app.update.UpdatePhase
 import com.dakareminder.app.viewmodel.DakaViewModel
 import com.dakareminder.app.util.ExactAlarmScheduler
 import com.dakareminder.app.util.DiagnosticsStore
@@ -96,23 +113,82 @@ class MainActivity : ComponentActivity() {
 
                 val viewModel: DakaViewModel = viewModel()
                 val uiState by viewModel.uiState.collectAsState()
+                val updateState by viewModel.updateState.collectAsState()
                 val context = LocalContext.current
+
+                // 启动后静默检查一次在线更新（无网或报错不打扰用户）
+                LaunchedEffect(Unit) {
+                    viewModel.checkUpdateOnStartupOnce()
+                }
+
+                fun handleInstallUpdate() {
+                    when (val res = viewModel.installAvailableUpdate()) {
+                        AppUpdateManager.InstallLaunchResult.Started -> {
+                            android.widget.Toast.makeText(context, "正在打开系统安装器…", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        AppUpdateManager.InstallLaunchResult.PermissionRequired -> {
+                            viewModel.openInstallPermissionSettings()
+                            android.widget.Toast.makeText(
+                                context,
+                                "请先开启“允许来自此来源”，返回后再次点击“安装更新”",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        is AppUpdateManager.InstallLaunchResult.Failed -> {
+                            android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
                 var selectedTab by remember { mutableIntStateOf(0) }
                 var testCountdown by remember { mutableIntStateOf(0) }
+                var showDiagnosticsDialog by remember { mutableStateOf(false) }
+                var showHistoryDialog by remember { mutableStateOf(false) }
                 var remindersEnabled by remember { mutableStateOf(ReminderRuntime.isEnabled(context)) }
                 var backgroundEnhancementEnabled by remember { mutableStateOf(ReminderRuntime.isBackgroundEnhancementEnabled(context)) }
                 var permissionSetupDismissed by remember { mutableStateOf(false) }
-                var missingPermissions by remember { mutableStateOf(ReminderCapability.missingPermissions(ReminderCapability.detect(context))) }
+                var capabilitySnapshot by remember { mutableStateOf(ReminderCapability.detect(context)) }
+                var missingPermissions by remember { mutableStateOf(ReminderCapability.missingPermissions(capabilitySnapshot)) }
                 var permissionRequest by remember { mutableStateOf<String?>(null) }
-                var capabilitySummary by remember { mutableStateOf(ReminderCapability.detect(context).summary) }
+                var capabilitySummary by remember { mutableStateOf(capabilitySnapshot.summary) }
+                var alarmVolumePercent by remember { mutableIntStateOf(readAlarmVolumePercent(context)) }
+                var isPowerSaveMode by remember { mutableStateOf(readPowerSaveMode(context)) }
+                var externalLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastLaunch) }
+
+                fun launchSelectedPlatform(periodIndex: Int) {
+                    val target = uiState.signAppTarget
+                    if (SettingsRepository.isManualOnly(target)) {
+                        SignPlatformLaunchTracker.record(periodIndex, "官方平台")
+                        externalLaunchCtx = SignPlatformLaunchTracker.lastLaunch
+                        android.widget.Toast.makeText(context, "请自行前往当地官方平台打卡，完成后回本应用确认", android.widget.Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val intent = SettingsRepository.createLaunchIntent(context, target)
+                    if (intent != null) {
+                        val name = SettingsRepository.resolveShortPlatformName(context, target)
+                        SignPlatformLaunchTracker.record(periodIndex, name)
+                        externalLaunchCtx = SignPlatformLaunchTracker.lastLaunch
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            android.widget.Toast.makeText(context, "无法打开所选打卡平台，请在设置中重新选择", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        android.widget.Toast.makeText(context, "打卡平台未安装或无法打开，请在设置中重新选择", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+
                 val lifecycleOwner = this@MainActivity
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                            capabilitySummary = ReminderCapability.detect(context).summary
-                            missingPermissions = ReminderCapability.missingPermissions(ReminderCapability.detect(context))
+                            val snap = ReminderCapability.detect(context)
+                            capabilitySnapshot = snap
+                            capabilitySummary = snap.summary
+                            missingPermissions = ReminderCapability.missingPermissions(snap)
                             remindersEnabled = ReminderRuntime.isEnabled(context)
                             backgroundEnhancementEnabled = ReminderRuntime.isBackgroundEnhancementEnabled(context)
+                            alarmVolumePercent = readAlarmVolumePercent(context)
+                            isPowerSaveMode = readPowerSaveMode(context)
+                            externalLaunchCtx = SignPlatformLaunchTracker.lastLaunch
+                            viewModel.refreshOnResume()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -207,33 +283,158 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // 温馨提示确认对话框
+                // 温馨提示确认对话框（若还没打可直接跳去所选官方打卡平台）
                 if (uiState.showPreSignConfirm && uiState.preSignPeriodIndex >= 0) {
+                    val idx = uiState.preSignPeriodIndex
+                    val target = uiState.signAppTarget
+                    val isManualOnly = SettingsRepository.isManualOnly(target)
                     AlertDialog(
                         onDismissRequest = { viewModel.cancelPreSign() },
                         title = { Text("温馨提示") },
-                        text = { Text("确认去官方平台打卡了吗？") },
+                        text = { Text("确认已经去当地官方平台完成真实打卡了吗？") },
                         confirmButton = {
                             Button(onClick = { viewModel.confirmPreSign() }) {
                                 Text("已经打卡")
                             }
                         },
                         dismissButton = {
-                            OutlinedButton(onClick = { viewModel.cancelPreSign() }) {
-                                Text("没有打卡")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!isManualOnly) {
+                                    TextButton(onClick = {
+                                        viewModel.cancelPreSign()
+                                        launchSelectedPlatform(idx)
+                                    }) {
+                                        Text("去打卡")
+                                    }
+                                }
+                                OutlinedButton(onClick = { viewModel.cancelPreSign() }) {
+                                    Text("没有打卡")
+                                }
                             }
                         }
                     )
                 }
 
-                // 编辑时间段对话框
+                // 编辑时间段对话框（带冲突校验）
                 uiState.editingPeriod?.let { period ->
                     EditPeriodDialog(
                         period = period,
+                        allPeriods = uiState.timePeriods,
                         onConfirm = { newPeriod ->
                             viewModel.savePeriod(newPeriod)
                         },
                         onDismiss = { viewModel.cancelEditPeriod() }
+                    )
+                }
+
+                // 防漏体检与 10 秒响铃自测弹窗
+                if (showDiagnosticsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showDiagnosticsDialog = false },
+                        title = { Text("防漏体检与诊断自测") },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 500.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        testCountdown = if (testCountdown > 0) 0 else 10
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = remindersEnabled
+                                ) {
+                                    Text(if (testCountdown > 0) "${testCountdown}秒后提醒（点击取消）" else "开始 10 秒测试提醒")
+                                }
+                                DiagnosticsCard()
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showDiagnosticsDialog = false }) { Text("关闭") }
+                        }
+                    )
+                }
+
+                // 纯本地近 30 天打卡记录弹窗
+                if (showHistoryDialog) {
+                    val todayStr = LocalDate.now().toString()
+                    AlertDialog(
+                        onDismissRequest = { showHistoryDialog = false },
+                        title = { Text("近 30 天打卡记录") },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 480.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "仅保存在本机最近 30 天，不上传任何服务器，方便随时自查核对。",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (uiState.signHistory.isEmpty()) {
+                                    Text("暂无打卡记录", fontSize = 13.sp)
+                                } else {
+                                    uiState.signHistory.forEach { day ->
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        if (day.date == todayStr) "${day.date}（今天）" else day.date,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp
+                                                    )
+                                                    Text(
+                                                        "${day.completedCount}/${day.totalCount}",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = if (day.isAllCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                                HorizontalDivider()
+                                                day.items.forEach { item ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text("${item.periodName} (${item.timeRange})", fontSize = 12.sp)
+                                                        if (item.completed && item.signTime != null) {
+                                                            val tStr = java.time.Instant.ofEpochMilli(item.signTime)
+                                                                .atZone(java.time.ZoneId.systemDefault())
+                                                                .toLocalTime()
+                                                                .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+                                                            Text("✓ $tStr", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                                        } else {
+                                                            Text(
+                                                                if (day.date == todayStr) "待确认" else "未记录",
+                                                                fontSize = 12.sp,
+                                                                color = if (day.date == todayStr) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showHistoryDialog = false }) { Text("关闭") }
+                        }
                     )
                 }
 
@@ -278,6 +479,89 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                // 启动发现新版本在线更新弹窗（对齐笔记 App 体验）
+                val startupUpdate = updateState.availableUpdate
+                if (updateState.showStartupPrompt && startupUpdate != null) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!startupUpdate.mandatory) viewModel.dismissStartupUpdatePrompt()
+                        },
+                        title = { Text("发现新版本 v${startupUpdate.versionName}") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = startupUpdate.notes.ifBlank { "新版本已准备就绪，建议更新以获取最新防漏提醒能力。" },
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp
+                                )
+                                Text(
+                                    text = "版本号 Build ${startupUpdate.versionCode} · 大小 ${AppUpdateManager.formatBytes(startupUpdate.sizeBytes)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (updateState.phase == UpdatePhase.DOWNLOADING || updateState.phase == UpdatePhase.VERIFYING) {
+                                    val p = updateState.progress
+                                    if (p != null && updateState.phase == UpdatePhase.DOWNLOADING) {
+                                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Text(
+                                        text = updateState.statusMessage,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else if (updateState.phase == UpdatePhase.READY_TO_INSTALL) {
+                                    Text(
+                                        text = "已下载并校验 SHA-256 与签名，点击“立即安装”即可覆盖升级。",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else if (updateState.phase == UpdatePhase.ERROR && !updateState.errorMessage.isNullOrBlank()) {
+                                    Text(
+                                        text = updateState.errorMessage!!,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            if (!startupUpdate.mandatory) {
+                                TextButton(onClick = { viewModel.dismissStartupUpdatePrompt() }) {
+                                    Text(
+                                        if (updateState.phase == UpdatePhase.DOWNLOADING || updateState.phase == UpdatePhase.VERIFYING) {
+                                            "后台下载"
+                                        } else {
+                                            "稍后"
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            when (updateState.phase) {
+                                UpdatePhase.READY_TO_INSTALL -> {
+                                    Button(onClick = { handleInstallUpdate() }) {
+                                        Text("立即安装")
+                                    }
+                                }
+                                UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING -> {
+                                    Button(onClick = {}, enabled = false) {
+                                        Text(if (updateState.phase == UpdatePhase.VERIFYING) "校验中…" else "下载中…")
+                                    }
+                                }
+                                else -> {
+                                    Button(onClick = { viewModel.downloadAvailableUpdate() }) {
+                                        Text(if (updateState.phase == UpdatePhase.ERROR) "重试下载" else "下载更新")
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     bottomBar = {
@@ -291,7 +575,17 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (updateState.availableUpdate != null) {
+                                                Badge()
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                                    }
+                                },
                                 label = { Text("设置") }
                             )
                         }
@@ -299,138 +593,418 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     when (selectedTab) {
                         0 -> {
-                                val manualCompletedCount = uiState.manualSignRecords.count { it.completed }
-                                var currentTime by remember { mutableStateOf(java.time.LocalTime.now()) }
+                            val manualCompletedCount = uiState.manualSignRecords.count { it.completed }
+                            val displayPeriods = if (uiState.timePeriods.isNotEmpty()) {
+                                uiState.timePeriods
+                            } else {
+                                com.dakareminder.app.data.TimePeriodSettings.DEFAULT_PERIODS
+                            }
+                            val allCompletedToday = displayPeriods.isNotEmpty() && manualCompletedCount >= displayPeriods.size
+                            var currentTime by remember { mutableStateOf(LocalTime.now()) }
+                            var currentDayStr by remember { mutableStateOf(LocalDate.now().toString()) }
 
-                                // 每秒更新时间
-                                LaunchedEffect(Unit) {
-                                    while (true) {
-                                        kotlinx.coroutines.delay(1000)
-                                        currentTime = java.time.LocalTime.now()
+                            // 每秒更新时间并在跨午夜时即时刷新当日记录
+                            LaunchedEffect(Unit) {
+                                while (true) {
+                                    kotlinx.coroutines.delay(1000)
+                                    currentTime = LocalTime.now()
+                                    val todayNow = LocalDate.now().toString()
+                                    if (todayNow != currentDayStr) {
+                                        currentDayStr = todayNow
+                                        viewModel.refreshOnResume()
+                                    }
+                                }
+                            }
+
+                            val nowDt = LocalDateTime.now()
+                            val upcomingSchedules = remember(uiState.tempReminders, currentDayStr) {
+                                val horizon = nowDt.plusDays(7)
+                                uiState.tempReminders.filter { rem ->
+                                    if (rem.state == TemporaryReminder.STATE_COMPLETED || rem.state == TemporaryReminder.STATE_MISSED) {
+                                        return@filter false
+                                    }
+                                    if (rem.isAlerting() || rem.isSnoozed()) return@filter true
+                                    val evt = runCatching { LocalDateTime.parse(rem.dateTime) }.getOrNull() ?: return@filter false
+                                    !evt.isBefore(nowDt.minusHours(1)) && !evt.isAfter(horizon)
+                                }.sortedBy { it.dateTime }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // 1. 顶部标题与时钟
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "打卡提醒",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "每${uiState.checkIntervalMinutes}分钟防漏检查 · 纯本地存储",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Card(
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                                            )
+                                        ) {
+                                            Text(
+                                                text = currentTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        if (!allCompletedToday) {
+                                            val effectivePeriods = displayPeriods.map { config ->
+                                                SignChecker.TimePeriod(
+                                                    stableId = config.stableId,
+                                                    name = config.name,
+                                                    startHour = config.startHour,
+                                                    startMinute = config.startMinute,
+                                                    endHour = config.endHour,
+                                                    endMinute = config.endMinute,
+                                                    signIndex = config.index
+                                                )
+                                            }
+                                            val maxIndex = effectivePeriods.maxOfOrNull { it.signIndex } ?: 0
+                                            val completedFlags = BooleanArray(maxIndex + 1) { idx ->
+                                                uiState.manualSignRecords
+                                                    .firstOrNull { it.periodIndex == idx }?.completed == true
+                                            }
+                                            val nextReminderTime = ReminderCountdown.calculateNextReminderText(
+                                                currentTime = currentTime,
+                                                allCount = effectivePeriods.size,
+                                                signCount = manualCompletedCount,
+                                                completed = completedFlags,
+                                                periods = effectivePeriods,
+                                                checkIntervalMinutes = uiState.checkIntervalMinutes
+                                            )
+                                            Text(
+                                                text = "下次提醒: $nextReminderTime",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(innerPadding)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                // 快捷状态行：防漏体检状态徽标 + 近30天打卡记录
+                                val hasRisk = !remindersEnabled || missingPermissions.isNotEmpty() || alarmVolumePercent < 15 || isPowerSaveMode
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // 标题和时间
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
+                                    AssistChip(
+                                        onClick = { showDiagnosticsDialog = true },
+                                        label = {
                                             Text(
-                                                text = "打卡提醒",
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "备份提醒 · 每${uiState.checkIntervalMinutes}分钟检查",
+                                                when {
+                                                    !remindersEnabled -> "提醒已关闭"
+                                                    hasRisk -> "防漏 ${capabilitySnapshot.level} · 有风险"
+                                                    else -> "防漏 ${capabilitySnapshot.level} · 守护中"
+                                                },
                                                 fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (hasRisk) Icons.Default.Warning else Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = if (hasRisk) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
+                                    )
+                                    AssistChip(
+                                        onClick = { showHistoryDialog = true },
+                                        label = { Text("近30天记录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.DateRange,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
 
-                                        Column(
-                                            horizontalAlignment = Alignment.End
+                                // 2. 外部平台返回确认承接条（10 分钟内切回且未完成时显示）
+                                val retCtx = externalLaunchCtx
+                                if (retCtx != null &&
+                                    (System.currentTimeMillis() - retCtx.launchedAtMillis) <= 600_000L &&
+                                    uiState.manualSignRecords.firstOrNull { it.periodIndex == retCtx.periodIndex }?.completed != true
+                                ) {
+                                    val periodName = displayPeriods.firstOrNull { it.index == retCtx.periodIndex }?.name ?: "当前时段"
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Card(
-                                                colors = CardDefaults.cardColors(
-                                                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                                                )
-                                            ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("刚从「${retCtx.platformName}」返回", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                Text("已完成「$periodName」官方打卡？立即验证确认", fontSize = 11.sp)
+                                            }
+                                            Button(onClick = { viewModel.requestManualSign(retCtx.periodIndex) }) {
+                                                Text("去确认", fontSize = 12.sp)
+                                            }
+                                            IconButton(onClick = {
+                                                SignPlatformLaunchTracker.clear()
+                                                externalLaunchCtx = null
+                                            }) {
+                                                Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 3. 动态真机风险预警区（全正常时隐藏）
+                                if (remindersEnabled && alarmVolumePercent < 15) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Text(
+                                                "闹钟音量过低（当前 ${alarmVolumePercent}%）",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                            Text(
+                                                "请调高手机「闹钟音量」，避免到点听不到强提醒铃声。",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (remindersEnabled && isPowerSaveMode) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Text(
+                                                "已开启系统「省电模式」",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                            Text(
+                                                "省电模式可能限制后台保活与家属通知发送，建议关闭。",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (remindersEnabled && missingPermissions.isNotEmpty()) {
+                                    Card(
+                                        onClick = { permissionSetupDismissed = false },
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = currentTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")),
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                    fontSize = 16.sp,
+                                                    "防漏权限待完善：${missingPermissions.joinToString("、")}",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                                Text(
+                                                    "点击立即配置，保障锁屏与后台准时弹窗",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                            }
+                                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                        }
+                                    }
+                                }
+
+                                if (allCompletedToday) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    "今日 $manualCompletedCount/${displayPeriods.size} 时段已全部确认",
+                                                    fontSize = 15.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
-                                            }
-                                            // 下次打卡提醒倒计时
-                                            if (manualCompletedCount < uiState.timePeriods.size.coerceAtLeast(3)) {
-                                                val displayPeriods = if (uiState.timePeriods.isNotEmpty()) {
-                                                    uiState.timePeriods
-                                                } else {
-                                                    com.dakareminder.app.data.TimePeriodSettings.DEFAULT_PERIODS
-                                                }
-                                                val effectivePeriods = displayPeriods.map { config ->
-                                                    SignChecker.TimePeriod(
-                                                        stableId = config.stableId,
-                                                        name = config.name,
-                                                        startHour = config.startHour,
-                                                        startMinute = config.startMinute,
-                                                        endHour = config.endHour,
-                                                        endMinute = config.endMinute,
-                                                        signIndex = config.index
-                                                    )
-                                                }
-                                                val maxIndex = effectivePeriods.maxOfOrNull { it.signIndex } ?: 0
-                                                val completedFlags = BooleanArray(maxIndex + 1) { idx ->
-                                                    uiState.manualSignRecords
-                                                        .firstOrNull { it.periodIndex == idx }?.completed == true
-                                                }
-                                                val nextReminderTime = ReminderCountdown.calculateNextReminderText(
-                                                    currentTime = currentTime,
-                                                    allCount = effectivePeriods.size,
-                                                    signCount = manualCompletedCount,
-                                                    completed = completedFlags,
-                                                    periods = effectivePeriods,
-                                                    checkIntervalMinutes = uiState.checkIntervalMinutes
-                                                )
                                                 Text(
-                                                    text = "下次提醒: $nextReminderTime",
-                                                    fontSize = 10.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(top = 4.dp)
+                                                    "明日 ${displayPeriods.first().getStartTime()} 继续准时守护，放心休息",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
                                             }
                                         }
-                                    }
-
-                                    HorizontalDivider()
-
-                                    ManualSignSection(
-                                        records = uiState.manualSignRecords,
-                                        totalCount = manualCompletedCount,
-                                        currentTime = currentTime,
-                                        onSignRequest = { periodIndex ->
-                                            viewModel.requestManualSign(periodIndex)
-                                        }
-                                    )
-
-                                    DiagnosticsCard()
-
-                                    // 提醒规则卡片
-                                    ReminderRulesCard(
-                                        currentTime = currentTime,
-                                        signCount = manualCompletedCount,
-                                        allCount = uiState.timePeriods.size,
-                                        timePeriods = uiState.timePeriods
-                                    )
-
-                                    // 测试提醒按钮
-                                    Button(
-                                        onClick = {
-                                            testCountdown = 10
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp),
-                                        enabled = testCountdown == 0 && remindersEnabled
-                                    ) {
-                                        Text(
-                                            if (testCountdown > 0) "${testCountdown}秒后提醒" else "测试提醒",
-                                            fontSize = 16.sp
-                                        )
                                     }
                                 }
+
+                                // 4. 今日打卡主卡（去掉重复的 ReminderRulesCard，合并直达平台与确认）
+                                ManualSignSection(
+                                    records = uiState.manualSignRecords,
+                                    totalCount = manualCompletedCount,
+                                    currentTime = currentTime,
+                                    signAppTarget = uiState.signAppTarget,
+                                    onSignRequest = { periodIndex ->
+                                        viewModel.requestManualSign(periodIndex)
+                                    },
+                                    onLaunchPlatform = { periodIndex ->
+                                        launchSelectedPlatform(periodIndex)
+                                    }
+                                )
+
+                                // 5. 近期日程卡片（首页直接露出 7 天内的电话报告/实地报到等高后果日程）
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("近期日程（7天内）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            TextButton(
+                                                onClick = { selectedTab = 1 },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("管理全部", fontSize = 12.sp)
+                                            }
+                                        }
+                                        if (upcomingSchedules.isEmpty()) {
+                                            Text(
+                                                "未来 7 天暂无待办日程（如电话报告、实地报到），可在设置中新增。",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            upcomingSchedules.take(4).forEach { item ->
+                                                val evt = runCatching { LocalDateTime.parse(item.dateTime) }.getOrNull()
+                                                val isTodayItem = evt?.toLocalDate()?.toString() == currentDayStr
+                                                Card(
+                                                    colors = CardDefaults.cardColors(
+                                                        containerColor = if (isTodayItem || item.isAlerting())
+                                                            MaterialTheme.colorScheme.tertiaryContainer
+                                                        else MaterialTheme.colorScheme.surfaceVariant
+                                                    ),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                if (isTodayItem) "${item.title}（今天）" else item.title,
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            if (evt != null) {
+                                                                Text(
+                                                                    "${evt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))} · ${item.getDisplayRepeatText()} · 提前${item.advanceMinutes}分",
+                                                                    fontSize = 11.sp,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            if (item.location.isNotBlank()) {
+                                                                Text("地点：${item.location}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                            }
+                                                        }
+                                                        OutlinedButton(onClick = { viewModel.completeTempReminder(item.id) }) {
+                                                            Text(if (item.isWeekly()) "完成本次" else "完成", fontSize = 12.sp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 6. 若正在进行 10 秒测试，首页直接显示可取消倒计时条
+                                if (testCountdown > 0) {
+                                    Button(
+                                        onClick = { testCountdown = 0 },
+                                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    ) {
+                                        Text("${testCountdown}秒后提醒（点击取消测试）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                // 7. 底部轻量防漏体检与 10 秒测试入口（点开可看完整 27 项诊断 + 6 项自测）
+                                Card(
+                                    onClick = { showDiagnosticsDialog = true },
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Notifications,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.padding(horizontal = 5.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("防漏体检与 10 秒响铃测试", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("查看 27 项运行诊断、精确闹钟队列与强提醒自测", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                         1 -> SettingsScreen(
                             backgroundEnhancementEnabled = backgroundEnhancementEnabled,
@@ -442,6 +1016,7 @@ class MainActivity : ComponentActivity() {
                             },
                             remindersEnabled = remindersEnabled,
                             capabilitySummary = capabilitySummary,
+                            capabilitySnapshot = capabilitySnapshot,
                             onToggleReminders = { enabled ->
                                 remindersEnabled = enabled
                                 if (enabled) {
@@ -493,6 +1068,8 @@ class MainActivity : ComponentActivity() {
                             guardianEnabled = uiState.guardianEnabled,
                             guardianSendKey = uiState.guardianSendKey,
                             guardianName = uiState.guardianName,
+                            lastGuardianPushSummary = uiState.lastGuardianPushSummary,
+                            isTestingGuardian = uiState.isTestingGuardian,
                             alarmSoundName = uiState.alarmSoundName,
                             alarmSoundUri = uiState.alarmSoundUri,
                             onToggleGuardian = { viewModel.setGuardianEnabled(it) },
@@ -500,7 +1077,11 @@ class MainActivity : ComponentActivity() {
                             onSaveGuardianName = { viewModel.saveGuardianName(it) },
                             onTestGuardian = { key, name -> viewModel.testGuardianNotification(key, name) },
                             onChooseAlarmSound = { alarmSoundLauncher.launch(arrayOf("audio/mpeg", "audio/*")) },
-                            onClearAlarmSound = { viewModel.clearAlarmSound() }
+                            onClearAlarmSound = { viewModel.clearAlarmSound() },
+                            updateState = updateState,
+                            onCheckUpdate = { viewModel.checkForUpdateManual() },
+                            onDownloadUpdate = { viewModel.downloadAvailableUpdate() },
+                            onInstallUpdate = { handleInstallUpdate() }
                         )
                     }
                 }
@@ -605,5 +1186,17 @@ class MainActivity : ComponentActivity() {
                 if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
             }
             ?: uri.lastPathSegment
+    }
+
+    private fun readAlarmVolumePercent(context: android.content.Context): Int {
+        val am = context.getSystemService(AudioManager::class.java) ?: return 100
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_ALARM)
+        return ((cur.toFloat() / max.toFloat()) * 100f).toInt().coerceIn(0, 100)
+    }
+
+    private fun readPowerSaveMode(context: android.content.Context): Boolean {
+        val pm = context.getSystemService(PowerManager::class.java) ?: return false
+        return pm.isPowerSaveMode
     }
 }

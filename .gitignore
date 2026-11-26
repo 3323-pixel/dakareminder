@@ -4,6 +4,7 @@
 /.idea/
 .DS_Store
 /build
+app/build/
 /captures
 .externalNativeBuild
 .cxx
@@ -19,3 +20,9 @@ local.properties
 *.keystore
 keystore.properties
 release/
+
+# iOS Xcode 本地构建与用户状态缓存
+ios/DerivedData/
+ios/build/
+*.xcuserdata
+xcuserdata/

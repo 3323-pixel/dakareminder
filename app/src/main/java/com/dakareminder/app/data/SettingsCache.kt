@@ -13,7 +13,7 @@ object SettingsCache {
         val repository = SettingsRepository(context)
         guardianEnabled = repository.guardianEnabled.first()
         val minutes = repository.checkIntervalMinutes.first()
-        checkIntervalMinutes = minutes.coerceAtLeast(AppConstants.CHECK_INTERVAL_MINUTES)
+        checkIntervalMinutes = minutes.coerceAtLeast(AppConstants.MIN_CHECK_INTERVAL_MINUTES)
         initialized = true
     }
 
@@ -23,7 +23,7 @@ object SettingsCache {
     }
 
     fun updateCheckIntervalMinutes(minutes: Int) {
-        checkIntervalMinutes = minutes.coerceAtLeast(AppConstants.CHECK_INTERVAL_MINUTES)
+        checkIntervalMinutes = minutes.coerceAtLeast(AppConstants.MIN_CHECK_INTERVAL_MINUTES)
         initialized = true
     }
 

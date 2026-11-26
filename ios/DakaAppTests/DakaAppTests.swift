@@ -1,0 +1,245 @@
+import XCTest
+@testable import DakaApp
+
+final class DakaAppTests: XCTestCase {
+    private let fifteenMin = 15
+
+    // MARK: - FollowUpTiming Tests (1:1 Android FollowUpTimingTest)
+
+    func testSlightlyEarlyFollowUpIsNotBlockedByInterval() {
+        let lastReminded: Int64 = 1_000_000
+        let intervalMs = Int64(fifteenMin) * 60 * 1000
+        let almostDue = lastReminded + intervalMs - 8_000
+        XCTAssertFalse(FollowUpTiming.isStillInInterval(nowMillis: almostDue, lastRemindedAt: lastReminded, intervalMinutes: fifteenMin))
+    }
+
+    func testFiveMinutesAfterRemindIsStillBlocked() {
+        let lastReminded: Int64 = 1_000_000
+        let fiveMinutesLater = lastReminded + 5 * 60 * 1000
+        XCTAssertTrue(FollowUpTiming.isStillInInterval(nowMillis: fiveMinutesLater, lastRemindedAt: lastReminded, intervalMinutes: fifteenMin))
+    }
+
+    func testNeverRemindedIsNotInInterval() {
+        XCTAssertFalse(FollowUpTiming.isStillInInterval(nowMillis: 1_000_000, lastRemindedAt: 0, intervalMinutes: fifteenMin))
+    }
+
+    func testNextTriggerFromNowWhenNoLastRemind() {
+        let now: Int64 = 5_000_000
+        XCTAssertEqual(
+            now + Int64(fifteenMin) * 60 * 1000,
+            FollowUpTiming.nextTriggerMillis(nowMillis: now, intervalMinutes: fifteenMin, lastRemindedAt: 0)
+        )
+    }
+
+    func testNextTriggerKeepsOriginalSecondInsteadOfFlooring() {
+        let lastReminded: Int64 = 1_000_008_000
+        let now = lastReminded + 1_000
+        XCTAssertEqual(
+            lastReminded + Int64(fifteenMin) * 60 * 1000,
+            FollowUpTiming.nextTriggerMillis(nowMillis: now, intervalMinutes: fifteenMin, lastRemindedAt: lastReminded)
+        )
+    }
+
+    func testRestoreAndMissedFollowUpRetry() {
+        let now: Int64 = 1_000_000
+        let saved = now + 60_000
+        let periodEnd = now + 10 * 60 * 1000
+        XCTAssertEqual(saved, FollowUpTiming.restoreTriggerMillis(nowMillis: now, savedTriggerMillis: saved, periodEndMillis: periodEnd))
+        XCTAssertEqual(-1, FollowUpTiming.restoreTriggerMillis(nowMillis: now, savedTriggerMillis: now - 1, periodEndMillis: periodEnd))
+        XCTAssertEqual(now + 5_000, FollowUpTiming.missedFollowUpRetryMillis(nowMillis: now, savedTriggerMillis: now - 1_000, periodEndMillis: periodEnd))
+    }
+
+    // MARK: - ForcedAlarmPolicy Tests (1:1 Android ForcedAlarmPolicyTest)
+
+    func testForcedAlarmPolicyRules() {
+        XCTAssertTrue(ForcedAlarmPolicy.shouldShowOverlayFallback(isAlarmRunning: true, activityShownThisSession: false))
+        XCTAssertFalse(ForcedAlarmPolicy.shouldShowOverlayFallback(isAlarmRunning: true, activityShownThisSession: true))
+        XCTAssertFalse(ForcedAlarmPolicy.shouldShowOverlayFallback(isAlarmRunning: false, activityShownThisSession: false))
+        XCTAssertEqual(120_000, ForcedAlarmPolicy.MAX_RING_DURATION_MS)
+        XCTAssertFalse(ForcedAlarmPolicy.activityShownThisSession("无"))
+        XCTAssertTrue(ForcedAlarmPolicy.activityShownThisSession("2026-11-18 09:30:00"))
+    }
+
+    // MARK: - TimePeriodSettings Validation & Overlap Tests
+
+    func testTimePeriodValidationAndOverlap() {
+        let invalidRange = TimePeriodSettings.PeriodConfig(
+            stableId: "test_1",
+            index: 3,
+            name: "测试",
+            startHour: 11,
+            startMinute: 0,
+            endHour: 10,
+            endMinute: 0
+        )
+        XCTAssertEqual("开始时间必须早于结束时间", TimePeriodSettings.validatePeriodStatic(invalidRange))
+
+        let overlapConfig = TimePeriodSettings.PeriodConfig(
+            stableId: "test_2",
+            index: 3,
+            name: "冲突时段",
+            startHour: 10,
+            startMinute: 0,
+            endHour: 11,
+            endMinute: 30
+        )
+        let overlapErr = TimePeriodSettings.validateNoOverlap(overlapConfig, all: TimePeriodSettings.DEFAULT_PERIODS)
+        XCTAssertNotNil(overlapErr)
+        XCTAssertTrue(overlapErr?.contains("早上") == true)
+
+        let slot = TimePeriodSettings.findFirstAvailableSlot(periods: TimePeriodSettings.DEFAULT_PERIODS)
+        XCTAssertEqual(0, slot?.startMinutes)
+        XCTAssertEqual(60, slot?.endMinutes)
+    }
+
+    // MARK: - ManualSignManager Daily Sign & New Day Reset
+
+    func testManualSignRecordAndDailyReset() throws {
+        let suiteName = "test_manual_sign_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let periodSettings = TimePeriodSettings(defaults: defaults)
+        let manager = ManualSignManager(defaults: defaults, timePeriodSettings: periodSettings)
+
+        let day1 = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-18 09:45:00")!
+        XCTAssertEqual(0, manager.getTodaySignCount(now: day1))
+
+        let res1 = try manager.recordSign(0, now: day1).get()
+        XCTAssertEqual(1, res1.totalCount)
+        XCTAssertTrue(manager.isPeriodCompleted(0, now: day1))
+
+        // 同一天重复打卡应报错
+        let duplicate = manager.recordSign(0, now: day1)
+        XCTAssertThrowsError(try duplicate.get())
+
+        // 跨天自动清零
+        let day2 = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-19 08:00:00")!
+        XCTAssertEqual(0, manager.getTodaySignCount(now: day2))
+        XCTAssertFalse(manager.isPeriodCompleted(0, now: day2))
+    }
+
+    // MARK: - ReminderCountdown & Weekly TemporaryReminder
+
+    func testCountdownAndWeeklyReminder() {
+        let morningActive = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-18 09:40:00")!
+        let textActive = ReminderCountdown.calculateNextReminderText(
+            currentDate: morningActive,
+            allCount: 3,
+            signCount: 0,
+            completedIndices: [],
+            periods: TimePeriodSettings.DEFAULT_PERIODS,
+            checkIntervalMinutes: 15
+        )
+        XCTAssertEqual("15分0秒后检查", textActive)
+
+        let beforeAfternoon = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-18 14:00:00")!
+        let textNext = ReminderCountdown.calculateNextReminderText(
+            currentDate: beforeAfternoon,
+            allCount: 3,
+            signCount: 1,
+            completedIndices: [0],
+            periods: TimePeriodSettings.DEFAULT_PERIODS,
+            checkIntervalMinutes: 15
+        )
+        XCTAssertEqual("20分0秒后开始", textNext)
+
+        // 2026-11-18 是周三 (isoWeekday = 3)，测试每周五 (5) 的下次发生时间
+        let weekly = TemporaryReminder(
+            id: "w1",
+            title: "周报",
+            dateTime: "2026-11-18T10:00",
+            advanceMinutes: 30,
+            repeatType: TemporaryReminder.REPEAT_WEEKLY,
+            weeklyDays: [5]
+        )
+        let nextFri = weekly.nextOccurrenceFrom(now: morningActive)
+        XCTAssertEqual("2026-11-20", DateUtils.todayString(from: nextFri))
+        XCTAssertEqual("每周五", weekly.getDisplayRepeatText())
+    }
+
+    @MainActor
+    func testCapabilityLevelGradingAndKeepAlive() {
+        XCTAssertEqual("A+", ReminderCapability.levelFor(notifications: true, sound: true, lockScreen: true, systemAlarmAuthorized: true, keepAliveActive: true))
+        XCTAssertEqual("A", ReminderCapability.levelFor(notifications: true, sound: true, lockScreen: true, systemAlarmAuthorized: false, keepAliveActive: true))
+        XCTAssertEqual("B", ReminderCapability.levelFor(notifications: true, sound: true, lockScreen: true, systemAlarmAuthorized: false, keepAliveActive: false))
+        XCTAssertEqual("D", ReminderCapability.levelFor(notifications: false, sound: false, lockScreen: false, systemAlarmAuthorized: false, keepAliveActive: false))
+
+        SettingsRepository.shared.isRemindersEnabled = true
+        SettingsRepository.shared.isBackgroundEnhancementEnabled = true
+        KeepAliveAudioService.shared.startIfNeeded()
+        XCTAssertTrue(KeepAliveAudioService.shared.isKeepAliveRunning)
+    }
+
+    // MARK: - iOS UX Helpers & Volume Threshold Tests
+
+    func testTwoDigitInputHelperSanitizeAndZeroPad() {
+        // 已有两位 "09" 时直接输入 "1"，应智能替换为 "1" 而不是卡死在 "09"
+        XCTAssertEqual("1", TwoDigitInputHelper.sanitize(oldValue: "09", newValue: "091"))
+        // 退格后正常保留单数字
+        XCTAssertEqual("0", TwoDigitInputHelper.sanitize(oldValue: "09", newValue: "0"))
+        // 继续输入补齐两位
+        XCTAssertEqual("10", TwoDigitInputHelper.sanitize(oldValue: "1", newValue: "10"))
+        // 过滤非数字字符
+        XCTAssertEqual("23", TwoDigitInputHelper.sanitize(oldValue: "", newValue: "2a3b"))
+        // 失焦自动补零
+        XCTAssertEqual("08", TwoDigitInputHelper.zeroPadded("8"))
+        XCTAssertEqual("00", TwoDigitInputHelper.zeroPadded("0"))
+        XCTAssertEqual("15", TwoDigitInputHelper.zeroPadded("15"))
+        XCTAssertEqual("", TwoDigitInputHelper.zeroPadded(""))
+    }
+
+    @MainActor
+    func testLowVolumeThresholdDetection() {
+        XCTAssertTrue(AlarmManagerService.isVolumeTooLow(0.0))
+        XCTAssertTrue(AlarmManagerService.isVolumeTooLow(0.14))
+        XCTAssertFalse(AlarmManagerService.isVolumeTooLow(0.15))
+        XCTAssertFalse(AlarmManagerService.isVolumeTooLow(0.5))
+        XCTAssertFalse(AlarmManagerService.isVolumeTooLow(1.0))
+    }
+
+    // MARK: - 方案 A 全国打卡平台模式 & 纯本地 30 天历史记录单测
+
+    func testSignAppOptionUniversalModes() {
+        let manual = SignAppOption.manualOnlyOption
+        XCTAssertTrue(manual.isManualOnly)
+        XCTAssertEqual("去官方平台", manual.goSignButtonTitle)
+
+        XCTAssertNil(SignAppOption.shortcutOption(name: "   "))
+        let shortcut = SignAppOption.shortcutOption(name: "打开本地打卡")
+        XCTAssertNotNil(shortcut)
+        XCTAssertTrue(shortcut?.isShortcut == true)
+        XCTAssertEqual("打开本地打卡", shortcut?.shortcutName)
+        XCTAssertTrue(shortcut?.urlScheme.hasPrefix("shortcuts://run-shortcut?name=") == true)
+
+        XCTAssertNil(SignAppOption.webOption(urlString: ""))
+        XCTAssertNil(SignAppOption.webOption(urlString: "not a url"))
+        let webAuto = SignAppOption.webOption(urlString: "example.gov.cn/checkin", customLabel: "地方平台")
+        XCTAssertEqual("https://example.gov.cn/checkin", webAuto?.urlScheme)
+        XCTAssertEqual("地方平台", webAuto?.label)
+        XCTAssertTrue(webAuto?.isWebURL == true)
+    }
+
+    func testManualSignThirtyDayHistoryArchiving() throws {
+        let suiteName = "test_history_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let periodSettings = TimePeriodSettings(defaults: defaults)
+        let manager = ManualSignManager(defaults: defaults, timePeriodSettings: periodSettings)
+
+        let day1 = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-24 09:40:00")!
+        _ = try manager.recordSign(0, now: day1).get()
+
+        // 跨到第 2 天后，第 1 天的完成与未完成记录应完整归档在本地历史里
+        let day2 = DateUtils.dateTimeSecondsFormatter.date(from: "2026-11-25 10:00:00")!
+        let history = manager.getHistoryEntries(limit: 30, now: day2)
+        XCTAssertEqual(2, history.count)
+        XCTAssertEqual("2026-11-25", history[0].date)
+        XCTAssertEqual(0, history[0].completedCount)
+        XCTAssertEqual("2026-11-24", history[1].date)
+        XCTAssertEqual(1, history[1].completedCount)
+        XCTAssertTrue(history[1].items.first?.completed == true)
+        XCTAssertNotNil(history[1].items.first?.signTime)
+    }
+}

@@ -15,6 +15,9 @@ import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.util.SignChecker
 import com.dakareminder.app.service.DakaJobService
+import com.dakareminder.app.service.DakaWorkerScheduler
+import com.dakareminder.app.update.AppUpdateManager
+import com.dakareminder.app.update.UpdateUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +30,7 @@ data class DakaUiState(
     val saveResult: Result<Unit>? = null,
     val errorMessage: String? = null,
     val manualSignRecords: List<ManualSignManager.PeriodRecord> = emptyList(),
+    val signHistory: List<ManualSignManager.DailyHistoryEntry> = emptyList(),
     val showCaptcha: Boolean = false,
     val captchaPeriodIndex: Int = -1,
     val isSubmittingSign: Boolean = false,
@@ -36,9 +40,12 @@ data class DakaUiState(
     val editingPeriod: TimePeriodSettings.PeriodConfig? = null,
     val checkIntervalMinutes: Int = AppConstants.CHECK_INTERVAL_MINUTES,
     val tempReminders: List<TemporaryReminder> = emptyList(),
+    val signAppTarget: String = SettingsRepository.DEFAULT_SIGN_APP_PACKAGE,
     val guardianEnabled: Boolean = false,
     val guardianSendKey: String = "",
     val guardianName: String = "",
+    val lastGuardianPushSummary: String = "",
+    val isTestingGuardian: Boolean = false,
     val alarmSoundUri: String = "",
     val alarmSoundName: String = ""
 )
@@ -50,9 +57,13 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
     private val manualSignManager = ManualSignManager(context)
     private val timePeriodSettings = TimePeriodSettings(context)
     private val tempReminderStore = TemporaryReminderStore(context)
+    private val appUpdateManager = AppUpdateManager(context)
 
     private val _uiState = MutableStateFlow(DakaUiState())
     val uiState: StateFlow<DakaUiState> = _uiState.asStateFlow()
+    val updateState: StateFlow<UpdateUiState> = appUpdateManager.state
+
+    private var startupUpdateChecked = false
 
     init {
         println("=== [DakaViewModel] ViewModel 初始化 ===")
@@ -61,11 +72,25 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         // 检查是否是新的一天
         SignCacheManager.isNewDay()
         loadSettings()
+        loadSignAppTarget()
         loadCheckInterval()
         loadTimePeriods()
         loadTempReminders()
         loadGuardianSettings()
         loadAlarmSoundSettings()
+    }
+
+    private fun loadSignAppTarget() {
+        viewModelScope.launch {
+            settingsRepository.signAppPackage.collect { target ->
+                _uiState.update { it.copy(signAppTarget = target) }
+            }
+        }
+    }
+
+    fun refreshOnResume() {
+        loadManualSignRecords()
+        loadTimePeriods()
     }
 
     private fun loadTempReminders() {
@@ -85,11 +110,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadCheckInterval() {
         viewModelScope.launch {
             settingsRepository.checkIntervalMinutes.collect { minutes ->
-                val safeMinutes = if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) {
-                    AppConstants.CHECK_INTERVAL_MINUTES
-                } else {
-                    minutes
-                }
+                val safeMinutes = minutes.coerceAtLeast(AppConstants.MIN_CHECK_INTERVAL_MINUTES)
                 SettingsCache.updateCheckIntervalMinutes(safeMinutes)
                 _uiState.update { it.copy(checkIntervalMinutes = safeMinutes) }
                 DakaJobService.scheduleJob(context, safeMinutes)
@@ -99,14 +120,49 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveCheckIntervalMinutes(minutes: Int) {
         viewModelScope.launch {
-            val safeMinutes = if (minutes < AppConstants.CHECK_INTERVAL_MINUTES) {
-                AppConstants.CHECK_INTERVAL_MINUTES
-            } else {
-                minutes
-            }
+            val safeMinutes = minutes.coerceAtLeast(AppConstants.MIN_CHECK_INTERVAL_MINUTES)
             settingsRepository.saveCheckIntervalMinutes(safeMinutes)
             DakaJobService.scheduleJob(context, safeMinutes)
+            DakaWorkerScheduler.schedulePeriodicWork(context, safeMinutes)
+            ExactAlarmScheduler.rescheduleCurrentPeriodFollowUpForIntervalChange(context)
         }
+    }
+
+    fun checkUpdateOnStartupOnce() {
+        if (startupUpdateChecked) return
+        startupUpdateChecked = true
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdate(silent = true)
+        }
+    }
+
+    fun checkForUpdateManual() {
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdate(silent = false)
+        }
+    }
+
+    fun downloadAvailableUpdate() {
+        val update = updateState.value.availableUpdate ?: return
+        viewModelScope.launch {
+            appUpdateManager.downloadUpdate(update)
+        }
+    }
+
+    fun canInstallPackages(): Boolean = appUpdateManager.canInstallPackages()
+
+    fun openInstallPermissionSettings() {
+        appUpdateManager.openInstallPermissionSettings()
+    }
+
+    fun installAvailableUpdate(): AppUpdateManager.InstallLaunchResult {
+        val update = updateState.value.availableUpdate
+            ?: return AppUpdateManager.InstallLaunchResult.Failed("当前没有待安装的更新包")
+        return appUpdateManager.installDownloadedUpdate(update)
+    }
+
+    fun dismissStartupUpdatePrompt() {
+        appUpdateManager.markStartupPromptDismissed()
     }
 
     private fun loadGuardianSettings() {
@@ -124,6 +180,11 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.guardianName.collect { name ->
                 _uiState.update { it.copy(guardianName = name) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.lastGuardianPushSummary.collect { summary ->
+                _uiState.update { it.copy(lastGuardianPushSummary = summary) }
             }
         }
     }
@@ -181,6 +242,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
      * so we don't read stale values from _uiState before DataStore save completes.
      */
     fun testGuardianNotification(sendKey: String, name: String) {
+        if (_uiState.value.isTestingGuardian) return
         viewModelScope.launch {
             val trimmedKey = sendKey.trim()
             val displayName = name.trim().ifBlank { "用户" }
@@ -188,26 +250,36 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(errorMessage = "请先填写 SendKey") }
                 return@launch
             }
-            val result = com.dakareminder.app.api.ServerChanApi.send(
-                sendKey = trimmedKey,
-                title = "测试通知：${displayName}的打卡提醒已启用",
-                desp = "这是一条测试消息，说明家属通知功能已配置成功。"
-            )
-            result.fold(
-                onSuccess = {
-                    _uiState.update { it.copy(errorMessage = "测试通知发送成功") }
-                },
-                onFailure = { e ->
-                    _uiState.update { it.copy(errorMessage = "发送失败: ${e.message}") }
-                }
-            )
+            _uiState.update { it.copy(isTestingGuardian = true) }
+            val nowStr = java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+            try {
+                val result = com.dakareminder.app.api.ServerChanApi.send(
+                    sendKey = trimmedKey,
+                    title = "测试通知：${displayName}的打卡提醒已启用",
+                    desp = "这是一条测试消息，说明家属通知功能已配置成功。"
+                )
+                result.fold(
+                    onSuccess = {
+                        settingsRepository.saveLastGuardianPushSummary("$nowStr 测试发送成功")
+                        _uiState.update { it.copy(errorMessage = "测试通知发送成功，请查看家属微信") }
+                    },
+                    onFailure = { e ->
+                        settingsRepository.saveLastGuardianPushSummary("$nowStr 测试失败 · ${e.message}")
+                        _uiState.update { it.copy(errorMessage = "发送失败: ${e.message}") }
+                    }
+                )
+            } finally {
+                _uiState.update { it.copy(isTestingGuardian = false) }
+            }
         }
     }
 
     private fun loadManualSignRecords() {
         viewModelScope.launch {
             val records = manualSignManager.getTodayRecords()
-            _uiState.update { it.copy(manualSignRecords = records) }
+            val history = manualSignManager.getHistoryEntries(limit = ManualSignManager.MAX_HISTORY_DAYS)
+            _uiState.update { it.copy(manualSignRecords = records, signHistory = history) }
             println("[DakaViewModel] 加载打卡记录: ${records.count { it.completed }}/${records.size}")
         }
     }
@@ -285,6 +357,9 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     println("[DakaViewModel] 手动打卡已写入缓存: signCount=${record.totalCount}, period=${record.periodIndex}")
                     ReminderStateRepository.markPeriodCompleted(context, record.periodIndex)
                     ExactAlarmScheduler.cancelFollowUpAlarm(context, record.periodIndex)
+                    if (com.dakareminder.app.data.SignPlatformLaunchTracker.lastLaunch?.periodIndex == record.periodIndex) {
+                        com.dakareminder.app.data.SignPlatformLaunchTracker.clear()
+                    }
                     com.dakareminder.app.service.AlarmService.stopAlarm(context)
                     com.dakareminder.app.ui.AlarmActivity.finishIfShowing(context)
 

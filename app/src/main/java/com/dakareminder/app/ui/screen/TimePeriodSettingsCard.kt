@@ -35,6 +35,9 @@ fun TimePeriodSettingsCard(
     onAddPeriod: () -> Unit,
     onDeletePeriod: (TimePeriodSettings.PeriodConfig) -> Unit
 ) {
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var periodToDelete by remember { mutableStateOf<TimePeriodSettings.PeriodConfig?>(null) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp)
@@ -58,7 +61,7 @@ fun TimePeriodSettingsCard(
                 )
 
                 TextButton(
-                    onClick = onResetToDefault,
+                    onClick = { showResetConfirm = true },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Icon(
@@ -74,8 +77,9 @@ fun TimePeriodSettingsCard(
             periods.forEach { period ->
                 PeriodConfigItem(
                     period = period,
+                    canDelete = periods.size > 1,
                     onEdit = { onEditPeriod(period) },
-                    onDelete = { onDeletePeriod(period) }
+                    onDelete = { periodToDelete = period }
                 )
             }
 
@@ -102,11 +106,46 @@ fun TimePeriodSettingsCard(
             }
         }
     }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("重置为默认时间段？") },
+            text = { Text("将恢复默认的早上/下午/晚上三个时段，并重置今日打卡记录。") },
+            confirmButton = {
+                Button(onClick = {
+                    showResetConfirm = false
+                    onResetToDefault()
+                }) { Text("确认重置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    periodToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { periodToDelete = null },
+            title = { Text("删除时间段") },
+            text = { Text("确定要删除「${target.name}」(${target.getTimeRange()}) 吗？") },
+            confirmButton = {
+                Button(onClick = {
+                    onDeletePeriod(target)
+                    periodToDelete = null
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { periodToDelete = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
 @Composable
 fun PeriodConfigItem(
     period: TimePeriodSettings.PeriodConfig,
+    canDelete: Boolean = true,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -124,6 +163,7 @@ fun PeriodConfigItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -156,12 +196,12 @@ fun PeriodConfigItem(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = onDelete) {
+            Spacer(modifier = Modifier.width(4.dp))
+            IconButton(onClick = onDelete, enabled = canDelete) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "删除",
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -176,19 +216,30 @@ fun PeriodConfigItem(
 @Composable
 fun EditPeriodDialog(
     period: TimePeriodSettings.PeriodConfig,
+    allPeriods: List<TimePeriodSettings.PeriodConfig> = emptyList(),
     onConfirm: (TimePeriodSettings.PeriodConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf(period.name) }
-    var startHourText by remember { mutableStateOf(period.startHour.toString()) }
-    var startMinuteText by remember { mutableStateOf(period.startMinute.toString()) }
-    var endHourText by remember { mutableStateOf(period.endHour.toString()) }
-    var endMinuteText by remember { mutableStateOf(period.endMinute.toString()) }
+    var startHourText by remember { mutableStateOf(period.startHour.toString().padStart(2, '0')) }
+    var startMinuteText by remember { mutableStateOf(period.startMinute.toString().padStart(2, '0')) }
+    var endHourText by remember { mutableStateOf(period.endHour.toString().padStart(2, '0')) }
+    var endMinuteText by remember { mutableStateOf(period.endMinute.toString().padStart(2, '0')) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val startMinuteRequester = remember { FocusRequester() }
     val endHourRequester = remember { FocusRequester() }
     val endMinuteRequester = remember { FocusRequester() }
+
+    fun sanitizeTwoDigits(oldVal: String, newVal: String): String {
+        val digits = newVal.filter { it.isDigit() }
+        if (digits.length <= 2) return digits
+        val oldDigits = oldVal.filter { it.isDigit() }
+        if (oldDigits.length == 2 && digits.startsWith(oldDigits)) {
+            return digits.takeLast(1)
+        }
+        return digits.take(2)
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -235,12 +286,11 @@ fun EditPeriodDialog(
                     OutlinedTextField(
                         value = startHourText,
                         onValueChange = {
-                            if (it.length <= 2 && it.all { ch -> ch.isDigit() }) {
-                                startHourText = it
-                                if (it.length == 2) {
-                                    startMinuteRequester.requestFocus()
-                                }
-                            }
+                            val next = sanitizeTwoDigits(startHourText, it)
+                            val changed = next != startHourText
+                            startHourText = next
+                            errorMessage = null
+                            if (next.length == 2 && changed) startMinuteRequester.requestFocus()
                         },
                         label = { Text("时") },
                         modifier = Modifier
@@ -264,12 +314,11 @@ fun EditPeriodDialog(
                     OutlinedTextField(
                         value = startMinuteText,
                         onValueChange = {
-                            if (it.length <= 2 && it.all { ch -> ch.isDigit() }) {
-                                startMinuteText = it
-                                if (it.length == 2) {
-                                    endHourRequester.requestFocus()
-                                }
-                            }
+                            val next = sanitizeTwoDigits(startMinuteText, it)
+                            val changed = next != startMinuteText
+                            startMinuteText = next
+                            errorMessage = null
+                            if (next.length == 2 && changed) endHourRequester.requestFocus()
                         },
                         label = { Text("分") },
                         modifier = Modifier
@@ -303,12 +352,11 @@ fun EditPeriodDialog(
                     OutlinedTextField(
                         value = endHourText,
                         onValueChange = {
-                            if (it.length <= 2 && it.all { ch -> ch.isDigit() }) {
-                                endHourText = it
-                                if (it.length == 2) {
-                                    endMinuteRequester.requestFocus()
-                                }
-                            }
+                            val next = sanitizeTwoDigits(endHourText, it)
+                            val changed = next != endHourText
+                            endHourText = next
+                            errorMessage = null
+                            if (next.length == 2 && changed) endMinuteRequester.requestFocus()
                         },
                         label = { Text("时") },
                         modifier = Modifier
@@ -333,12 +381,11 @@ fun EditPeriodDialog(
                     OutlinedTextField(
                         value = endMinuteText,
                         onValueChange = {
-                            if (it.length <= 2 && it.all { ch -> ch.isDigit() }) {
-                                endMinuteText = it
-                                if (it.length == 2) {
-                                    focusManager.clearFocus()
-                                }
-                            }
+                            val next = sanitizeTwoDigits(endMinuteText, it)
+                            val changed = next != endMinuteText
+                            endMinuteText = next
+                            errorMessage = null
+                            if (next.length == 2 && changed) focusManager.clearFocus()
                         },
                         label = { Text("分") },
                         modifier = Modifier
@@ -412,8 +459,8 @@ fun EditPeriodDialog(
                                 endMinute = endMinute
                             )
 
-                            // 验证
                             val error = TimePeriodSettings.validatePeriodStatic(newConfig)
+                                ?: if (allPeriods.isNotEmpty()) TimePeriodSettings.validateNoOverlap(newConfig, allPeriods) else null
                             if (error != null) {
                                 errorMessage = error
                             } else {

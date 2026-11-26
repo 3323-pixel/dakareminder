@@ -230,7 +230,10 @@ object ExactAlarmScheduler {
         DiagnosticsStore.recordFollowUpSchedule("已取消：period=$periodIndex")
     }
 
-    suspend fun scheduleFollowUpForCurrentPeriodIfNeeded(context: Context): Boolean {
+    suspend fun scheduleFollowUpForCurrentPeriodIfNeeded(
+        context: Context,
+        forceRecompute: Boolean = false
+    ): Boolean {
         val currentPeriod = SignChecker.getCurrentPeriod(LocalTime.now(), context) ?: run {
             DiagnosticsStore.init(context)
             DiagnosticsStore.recordFollowUpSchedule("未补建：当前不在任何时段")
@@ -246,6 +249,10 @@ object ExactAlarmScheduler {
         }
 
         val state = ReminderStateRepository.getPeriodState(context, currentPeriod.signIndex)
+        if (forceRecompute) {
+            ReminderStateRepository.clearNextFollowUp(context, currentPeriod.signIndex)
+            return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex, state.lastRemindedAt)
+        }
         val nowMillis = System.currentTimeMillis()
         val periodEndMillis = LocalDateTime.of(
             LocalDate.now(),
@@ -262,6 +269,12 @@ object ExactAlarmScheduler {
             return scheduleFollowUpAt(context, currentPeriod.signIndex, missedRetry)
         }
         return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex, state.lastRemindedAt)
+    }
+
+    suspend fun rescheduleCurrentPeriodFollowUpForIntervalChange(context: Context): Boolean {
+        val appContext = context.applicationContext
+        SettingsCache.refresh(appContext)
+        return scheduleFollowUpForCurrentPeriodIfNeeded(appContext, forceRecompute = true)
     }
 
     fun rescheduleAlarmForTomorrow(context: Context, periodIndex: Int) {

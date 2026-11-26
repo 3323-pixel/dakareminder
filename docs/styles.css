@@ -1328,7 +1328,7 @@ body {
   margin-bottom: 28px;
 }
 
-.guide-summary-box strong {
+.guide-summary-box > strong {
   display: block;
   font-size: 14.5px;
   color: var(--primary-ink);

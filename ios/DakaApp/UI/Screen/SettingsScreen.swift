@@ -53,10 +53,10 @@ struct SettingsScreen: View {
                             )
                         ) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("后台增强（静音保活·突破静音键）")
+                                Text("前台实时巡检增强")
                                     .font(.system(size: 15, weight: .medium))
                                     .foregroundColor(DakaColors.onSurface)
-                                Text("默认开启：不关闭后台时可无视静音拨片外放完整铃声，但不要上滑强杀进程")
+                                Text("应用打开时秒级巡检当前时段与到期通知；后台定时提醒由系统闹钟与本地通知接管")
                                     .font(.system(size: 11))
                                     .foregroundColor(DakaColors.onSurfaceVariant)
                             }
@@ -88,7 +88,7 @@ struct SettingsScreen: View {
                                 .foregroundColor(DakaColors.primary)
                         }
 
-                        Text("四重防漏：iOS 系统闹钟 + 90秒接力通知 + 后台静音保活 + 可选提醒事项同步。请勿上滑划掉本应用。")
+                        Text("三重防漏：iOS 系统闹钟（iOS 26+ 突破静音/勿扰）+ 90秒接力本地通知 + 可选系统提醒事项同步。")
                             .font(.system(size: 12))
                             .foregroundColor(DakaColors.onSurfaceVariant)
 
@@ -294,6 +294,59 @@ struct SettingsScreen: View {
                         viewModel.showToast("已复制发给家属的引导文案，可直接粘贴到微信")
                     }
                 )
+
+                // 8. 关于、隐私政策与备案信息（满足 App Store 审核与工信部展示要求）
+                M3Card(cornerRadius: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("关于「打卡提醒」")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(DakaColors.onSurface)
+                            Spacer()
+                            Text("v\(AppConstants.APP_VERSION) (Build \(AppConstants.APP_BUILD))")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(DakaColors.onSurfaceVariant)
+                        }
+
+                        Text("纯本地运行、无需账号、零云端上传。所有时段与近 30 天记录仅保存在您的本机设备。")
+                            .font(.system(size: 12))
+                            .foregroundColor(DakaColors.onSurfaceVariant)
+
+                        HStack(spacing: 12) {
+                            if let privacyURL = URL(string: AppConstants.PRIVACY_POLICY_URL) {
+                                Link(destination: privacyURL) {
+                                    Text("隐私政策 ↗")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundColor(DakaColors.primary)
+                                }
+                            }
+                            if let supportURL = URL(string: AppConstants.SUPPORT_URL) {
+                                Link(destination: supportURL) {
+                                    Text("技术支持 ↗")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundColor(DakaColors.primary)
+                                }
+                            }
+                        }
+
+                        if !AppConstants.ICP_FILING_NUMBER.isEmpty,
+                           let beianURL = URL(string: AppConstants.MIIT_BEIAN_URL) {
+                            Divider()
+                            Link(destination: beianURL) {
+                                HStack {
+                                    Text("App 备案号：\(AppConstants.ICP_FILING_NUMBER)")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(DakaColors.onSurfaceVariant)
+                                    Spacer()
+                                    Text("工信部核验 ↗")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(DakaColors.primary)
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
             }
             .padding(16)
             .padding(.bottom, 40)

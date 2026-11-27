@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>技术支持与使用帮助 — 打卡提醒（Daka Reminder）</title>
+  <meta name="description" content="「打卡提醒」iOS & Android 官方技术支持、权限配置说明、常见问题解答与问题反馈渠道。" />
+  <link rel="canonical" href="https://remind.332310086.xyz/support.html" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="stylesheet" href="styles.css?v=1.12.1" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand">
+        <img src="icon.png" alt="打卡提醒图标" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">打卡提醒</span>
+          <span class="brand-tag">Android · iOS</span>
+        </div>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="index.html">官网首页</a>
+        <a href="privacy.html">隐私政策</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="guide-main">
+    <div class="container guide-container">
+      <article class="guide-article">
+        <span class="eyebrow">TECHNICAL SUPPORT</span>
+        <h1>「打卡提醒」技术支持与使用帮助</h1>
+        <p class="guide-lead">感谢使用「打卡提醒」（Android &amp; iOS 纯本地防漏定时提醒工具）。如果您在权限设置、定时响铃或版本使用中遇到任何问题，可参考下方说明或直接联系我们。</p>
+
+        <h2>一、iOS 推荐配置步骤</h2>
+        <ol class="guide-list">
+          <li>首次打开应用，允许 <strong>通知权限</strong>（确保开启“锁屏显示”与“通知声音”）。</li>
+          <li>在 iOS 26 及以上系统中，允许 <strong>系统闹钟（AlarmKit）</strong> 权限，即可在锁屏与静音模式下稳定响铃。</li>
+          <li>在 <strong>设置 → 每日打卡时段</strong> 中配置您每天需要提醒的时间段（最多 5 个时段）。</li>
+          <li>如需在响铃后快速跳转外部常用应用或网页，可在设置里选择对应平台或使用“仅提醒，不自动跳转”模式。</li>
+        </ol>
+
+        <h2>二、常见问题排查</h2>
+        <div class="guide-steps">
+          <div class="guide-step">
+            <h3>1. 为什么完成外部打卡后还要回到本应用确认？</h3>
+            <p>本应用严格保护隐私，不读取任何第三方应用的打卡状态。回到本应用完成 10 以内算术验证码确认后，系统即可明确知道本时段已完成，并自动取消该时段剩余的重复提醒。</p>
+          </div>
+          <div class="guide-step">
+            <h3>2. 为什么关闭“启用提醒”总开关也需要输入验证码？</h3>
+            <p>为避免日常操作时误触关闭总开关导致次日不响铃，切换总开关前需要完成一道 10 以内加法题确认，取消则保持原有守护状态不变。</p>
+          </div>
+          <div class="guide-step">
+            <h3>3. 如何测试当前手机是否能正常响铃提醒？</h3>
+            <p>打开首页底部「防漏体检与 10 秒测试」，点击 10 秒后测试响铃并锁屏，即可实测通知、系统闹钟与铃声音量是否工作正常。</p>
+          </div>
+        </div>
+
+        <h2>三、问题反馈与联系方式</h2>
+        <ul class="guide-list">
+          <li><strong>在线问题反馈（推荐）</strong>：<a href="https://gitee.com/hxcg3323/dakareminder/issues" target="_blank" rel="noopener">Gitee Issues 问题追踪</a></li>
+          <li><strong>官方网站</strong>：<a href="https://remind.332310086.xyz/">https://remind.332310086.xyz/</a></li>
+          <li><strong>隐私政策</strong>：<a href="privacy.html">https://remind.332310086.xyz/privacy.html</a></li>
+        </ul>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand"><strong>打卡提醒</strong> · 技术支持中心</div>
+      <div class="footer-links">
+        <a href="index.html">官网首页</a>
+        <span>·</span>
+        <a href="privacy.html">隐私政策</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

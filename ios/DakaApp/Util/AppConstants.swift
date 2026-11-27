@@ -2,10 +2,15 @@ import Foundation
 
 enum AppConstants {
     static let CHECK_INTERVAL_MINUTES = 15
-    static let APP_VERSION = "1.9"
-    static let APP_BUILD = "10"
+    static let APP_VERSION = "1.12"
+    static let APP_BUILD = "13"
     static let BG_REFRESH_TASK_ID = "com.dakareminder.app.refresh"
     static let BG_GUARDIAN_TASK_ID = "com.dakareminder.app.guardian"
+    static let PRIVACY_POLICY_URL = "https://remind.332310086.xyz/privacy.html"
+    static let SUPPORT_URL = "https://remind.332310086.xyz/support.html"
+    /// 工信部 App 备案审核通过后填入（例如 "湘ICP备2026015386号-2A"），设置页底部会自动展示并可点击跳转工信部官网核验
+    static let ICP_FILING_NUMBER = ""
+    static let MIIT_BEIAN_URL = "https://beian.miit.gov.cn/"
 }
 
 enum DateUtils {

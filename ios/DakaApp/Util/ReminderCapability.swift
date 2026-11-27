@@ -72,11 +72,11 @@ enum ReminderCapability {
         let baseSummary: String
         switch level {
         case "A+":
-            baseSummary = "A+ · 系统闹钟(突破静音/勿扰) + 多波通知 + 后台静音保活全部就绪"
+            baseSummary = "A+ · 系统闹钟(突破静音/勿扰) + 多波本地通知全部就绪"
         case "A":
-            baseSummary = "A · 通知/声音/锁屏 + 后台静音保活已就绪（静音拨片下仍可外放响铃）"
+            baseSummary = "A · 通知/声音/锁屏 + 前台实时巡检已就绪"
         case "B":
-            baseSummary = "B · 通知/声音/锁屏可用（建议开启后台增强以突破静音模式）"
+            baseSummary = "B · 通知/声音/锁屏可用（升级 iOS 26 可启用系统级闹钟）"
         case "C":
             baseSummary = "C · 部分提醒能力可用，但通知声音或锁屏横幅未完整开启"
         default:
@@ -90,7 +90,7 @@ enum ReminderCapability {
         )
         DiagnosticsStore.shared.recordFullScreenPermission(lockScreen ? "锁屏横幅已开启" : "锁屏横幅未开启")
         DiagnosticsStore.shared.recordOverlayPermission(
-            "\(sound ? "通知声音已开启" : "通知声音未开启") | 保活:\(keepAlive ? "运行中" : "未运行")"
+            "\(sound ? "通知声音已开启" : "通知声音未开启") | 巡检:\(keepAlive ? "运行中" : "未运行")"
         )
         DiagnosticsStore.shared.recordCapabilityStatus(fullSummary)
 

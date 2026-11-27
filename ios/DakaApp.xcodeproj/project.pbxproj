@@ -39,6 +39,7 @@
 		AA2889B92DBA2EDE91E5F49D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D3592CACFC86544271194A02 /* Assets.xcassets */; };
 		36D5B2394708FE992BAE8F08 /* alarm.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = AAE220C734D2F9A296827C99 /* alarm.mp3 */; };
 		BA0DB9E7DC981CF88BE677F2 /* alarm_notification.caf in Resources */ = {isa = PBXBuildFile; fileRef = 31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */; };
+		F1E2D3C4B5A69788796A5B4C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */; };
 		179C7AF4826E24CC74988E3D /* DakaAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59E3776EFC9349EA07ED8B19 /* DakaAppTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -88,6 +89,7 @@
 		D3592CACFC86544271194A02 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "DakaApp/Resources/Assets.xcassets"; sourceTree = "<group>"; };
 		AAE220C734D2F9A296827C99 /* alarm.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; name = "alarm.mp3"; path = "DakaApp/Resources/alarm.mp3"; sourceTree = "<group>"; };
 		31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */ = {isa = PBXFileReference; lastKnownFileType = audio.caf; name = "alarm_notification.caf"; path = "DakaApp/Resources/alarm_notification.caf"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = DakaApp/Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		59E3776EFC9349EA07ED8B19 /* DakaAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DakaAppTests.swift"; path = "DakaAppTests/DakaAppTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -163,6 +165,7 @@
 				D3592CACFC86544271194A02 /* Assets.xcassets */,
 				AAE220C734D2F9A296827C99 /* alarm.mp3 */,
 				31C5D489E0DD59B4CC9B6C61 /* alarm_notification.caf */,
+				A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */,
 			);
 			name = DakaApp;
 			sourceTree = "<group>";
@@ -259,6 +262,7 @@
 				AA2889B92DBA2EDE91E5F49D /* Assets.xcassets in Resources */,
 				36D5B2394708FE992BAE8F08 /* alarm.mp3 in Resources */,
 				BA0DB9E7DC981CF88BE677F2 /* alarm_notification.caf in Resources */,
+				F1E2D3C4B5A69788796A5B4C /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -373,18 +377,18 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DakaApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -395,18 +399,18 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DakaApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -416,9 +420,9 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";
@@ -431,9 +435,9 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.9;
+				MARKETING_VERSION = 1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";

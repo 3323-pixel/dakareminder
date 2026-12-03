@@ -46,7 +46,7 @@ struct ContentView: View {
             }
             .tint(DakaColors.primary)
 
-            // 轻量 Toast 提示（对应 Android Toast）
+            // 轻量 Toast 提示（对应 Android Toast，置于最高层确保不被遮挡）
             if let toast = viewModel.toastMessage {
                 Text(toast)
                     .font(.system(size: 13, weight: .medium))
@@ -56,7 +56,7 @@ struct ContentView: View {
                     .background(Capsule().fill(Color.black.opacity(0.82)))
                     .padding(.bottom, 70)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .zIndex(10)
+                    .zIndex(120)
             }
 
             // 打卡算术验证码模态框（对应 CaptchaDialog）
@@ -124,8 +124,94 @@ struct ContentView: View {
                 }
                 .zIndex(25)
             }
+
+            // 「启用提醒」总开关第二步：根层级全屏防误触算术验证码（覆盖 TabBar 并自动避让键盘）
+            if let targetEnabled = viewModel.pendingRemindersToggleCaptcha {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        DakaKeyboardHelper.dismiss()
+                        viewModel.cancelRemindersToggleFlow()
+                    }
+                    .zIndex(26)
+
+                CenteredKeyboardSafeModal {
+                    CaptchaDialogView(
+                        periodName: "",
+                        isSubmitting: false,
+                        title: targetEnabled ? "确认启用提醒" : "确认关闭提醒",
+                        subtitle: targetEnabled
+                            ? "请完成以下计算题以重新启用全部防漏提醒"
+                            : "关闭后将停止全部闹钟与防漏提醒，为防误触请先完成计算题",
+                        confirmButtonText: targetEnabled ? "确认启用" : "确认关闭",
+                        onConfirm: { _ in
+                            DakaKeyboardHelper.dismiss()
+                            viewModel.confirmRemindersToggleCaptcha()
+                        },
+                        onDismiss: {
+                            DakaKeyboardHelper.dismiss()
+                            viewModel.cancelRemindersToggleFlow()
+                        }
+                    )
+                }
+                .zIndex(27)
+            }
+
+            // 全屏强提醒页：置于根级最高 ZStack 覆层，避免与子页 .sheet 碰撞导致关不掉
+            if let payload = alarmService.activeAlarm {
+                AlarmScreen(
+                    payload: payload,
+                    onGoSign: {
+                        if payload.isScheduleReminder {
+                            viewModel.completeTempReminder(id: payload.reminderId)
+                            alarmService.stopAlarm(recordDismiss: false)
+                        } else {
+                            alarmService.openSignAppAndFinish(periodIndex: payload.periodIndex) { errMsg in
+                                viewModel.showToast(errMsg)
+                            }
+                        }
+                    },
+                    onDismiss: {
+                        alarmService.stopAlarm(recordDismiss: true, periodIndex: payload.periodIndex)
+                    },
+                    onSnooze: {
+                        if payload.isScheduleReminder {
+                            viewModel.snoozeTempReminder(id: payload.reminderId, minutes: 10)
+                            alarmService.stopAlarm(recordDismiss: false)
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+                .zIndex(100)
+            }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+        .animation(.easeInOut(duration: 0.18), value: alarmService.activeAlarm != nil)
+        // 「启用提醒」总开关第一步：原生 Alert 二次确认（防误触滑关）
+        .alert(
+            viewModel.pendingRemindersToggleAlert == false ? "确认关闭全部提醒？" : "确认重新启用提醒？",
+            isPresented: Binding(
+                get: { viewModel.pendingRemindersToggleAlert != nil },
+                set: { if !$0 { viewModel.cancelRemindersToggleFlow() } }
+            )
+        ) {
+            Button(viewModel.pendingRemindersToggleAlert == false ? "保持开启" : "取消", role: .cancel) {
+                viewModel.cancelRemindersToggleFlow()
+            }
+            Button(
+                viewModel.pendingRemindersToggleAlert == false ? "继续验证关闭" : "继续验证开启",
+                role: viewModel.pendingRemindersToggleAlert == false ? .destructive : nil
+            ) {
+                viewModel.proceedRemindersToggleToCaptcha()
+            }
+        } message: {
+            Text(
+                viewModel.pendingRemindersToggleAlert == false
+                    ? "关闭后将停止全部系统闹钟、本地通知和防漏巡检，极易错过重要打卡。如确认要关闭，下一步需完成算术验证。"
+                    : "重新启用后将立即恢复所有未完成时段的防漏闹钟与提醒调度，下一步需完成算术验证。"
+            )
+        }
         // 温馨提示确认对话框（确认去官方平台打卡了吗？若未打可直接前往已选打卡平台）
         .alert("温馨提示", isPresented: $viewModel.showPreSignConfirm) {
             Button("已经打卡") {
@@ -178,32 +264,6 @@ struct ContentView: View {
             }
         } message: {
             Text(permissionExplanation(for: activePermissionRequest ?? ""))
-        }
-        // 全屏强提醒页（对应 Android AlarmActivity）
-        .fullScreenCover(item: $alarmService.activeAlarm) { payload in
-            AlarmScreen(
-                payload: payload,
-                onGoSign: {
-                    if payload.isScheduleReminder {
-                        viewModel.completeTempReminder(id: payload.reminderId)
-                        alarmService.stopAlarm(recordDismiss: false)
-                    } else {
-                        alarmService.openSignAppAndFinish(periodIndex: payload.periodIndex) { errMsg in
-                            viewModel.showToast(errMsg)
-                        }
-                    }
-                },
-                onDismiss: {
-                    alarmService.stopAlarm(recordDismiss: true, periodIndex: payload.periodIndex)
-                },
-                onSnooze: {
-                    if payload.isScheduleReminder {
-                        viewModel.snoozeTempReminder(id: payload.reminderId, minutes: 10)
-                        alarmService.stopAlarm(recordDismiss: false)
-                    }
-                }
-            )
-            .interactiveDismissDisabled(true)
         }
         .task {
             await viewModel.refreshCapabilityAndSchedule()
@@ -272,7 +332,7 @@ struct ContentView: View {
         case "后台刷新":
             return "允许系统在后台唤醒本应用检查打卡进度及触发 Server酱 家属通知。若开启低电量模式，系统会暂时挂起后台刷新。"
         default:
-            return "启用后台无感静音混音保活（不打断音乐/通话），可让应用在锁屏与静音拨片开启时仍以完整 alarm.mp3 外放响铃，并准点触发家属微信通知。"
+            return "开启前台实时巡检增强后，应用打开期间将按秒级巡检当前时段与到期通知；后台与锁屏定时响铃由 iOS 系统闹钟与本地通知统一接管。"
         }
     }
 

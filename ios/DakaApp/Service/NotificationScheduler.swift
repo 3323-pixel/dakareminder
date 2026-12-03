@@ -534,8 +534,8 @@ final class NotificationScheduler {
         if SystemAlarmScheduler.shared.isAuthorized() {
             return
         }
-        // 非 AlarmKit 机型：发 T+10s 与 T+40s 两波测试通知，锁屏可连续响铃 60 秒
-        for (idx, sec) in [10.0, 40.0].enumerated() {
+        // 非 AlarmKit 机型：发 T+12.5s 与 T+42.5s 两波测试通知（留出 2.5s 裕量，避免与前台 10s 倒计时撞车）
+        for (idx, sec) in [12.5, 42.5].enumerated() {
             let content = makeContent(
                 title: "打卡提醒",
                 body: idx == 0 ? "请及时完成今日打卡（10秒测试提醒）" : "【持续响铃】请解锁完成打卡确认",

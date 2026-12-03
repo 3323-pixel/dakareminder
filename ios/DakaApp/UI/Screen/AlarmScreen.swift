@@ -29,13 +29,36 @@ struct AlarmScreen: View {
             .ignoresSafeArea()
 
             VStack(spacing: 20) {
-                Text(DateUtils.clockFormatter.string(from: now))
-                    .font(.system(size: 20, weight: .semibold).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.9))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.white.opacity(0.16)))
-                    .padding(.top, 8)
+                ZStack {
+                    Text(DateUtils.clockFormatter.string(from: now))
+                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.9))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.16)))
+
+                    HStack {
+                        Spacer()
+                        Button {
+                            DakaHaptics.medium()
+                            onDismiss()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("关闭")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color.white.opacity(0.24)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭提醒界面")
+                    }
+                }
+                .padding(.top, 8)
 
                 if alarmService.shouldWarnLowVolume {
                     HStack(spacing: 6) {

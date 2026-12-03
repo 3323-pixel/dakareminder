@@ -35,6 +35,10 @@ final class DakaViewModel: ObservableObject {
     @Published var toastMessage: String?
     @Published var testCountdown: Int = 0
     @Published var isTestingGuardian: Bool = false
+    /// 「启用提醒」总开关防误触两步确认状态：先原生 Alert 二次确认，再根层级全屏算术验证
+    @Published var pendingRemindersToggleAlert: Bool? = nil
+    @Published var pendingRemindersToggleCaptcha: Bool? = nil
+    @Published var remindersToggleResetToken: Int = 0
 
     private let settingsRepo = SettingsRepository.shared
     private let manualSignManager = ManualSignManager.shared
@@ -131,6 +135,33 @@ final class DakaViewModel: ObservableObject {
 
     // MARK: - 提醒开关与后台增强
 
+    func requestRemindersToggle(_ targetEnabled: Bool) {
+        guard targetEnabled != remindersEnabled else { return }
+        remindersToggleResetToken &+= 1
+        pendingRemindersToggleCaptcha = nil
+        pendingRemindersToggleAlert = targetEnabled
+    }
+
+    func cancelRemindersToggleFlow() {
+        pendingRemindersToggleAlert = nil
+        pendingRemindersToggleCaptcha = nil
+        remindersToggleResetToken &+= 1
+    }
+
+    func proceedRemindersToggleToCaptcha() {
+        guard let target = pendingRemindersToggleAlert else { return }
+        pendingRemindersToggleAlert = nil
+        pendingRemindersToggleCaptcha = target
+    }
+
+    func confirmRemindersToggleCaptcha() {
+        guard let target = pendingRemindersToggleCaptcha else { return }
+        pendingRemindersToggleCaptcha = nil
+        pendingRemindersToggleAlert = nil
+        setRemindersEnabled(target)
+        remindersToggleResetToken &+= 1
+    }
+
     func setRemindersEnabled(_ enabled: Bool) {
         settingsRepo.isRemindersEnabled = enabled
         remindersEnabled = enabled
@@ -198,23 +229,27 @@ final class DakaViewModel: ObservableObject {
         testCountdown = 10
         Task {
             await NotificationScheduler.shared.scheduleTenSecondTestNotification()
-            await SystemAlarmScheduler.shared.scheduleTenSecondTestAlarm(seconds: 10)
+            // 后台系统闹钟比前台 10s 倒计时多留 2.5s 裕量：
+            // - 若用户保持在前台，10s 到达时先干净取消 AlarmKit，再独享播放前台强提醒铃声，彻底杜绝 AlarmKit 状态回调误杀前台铃声；
+            // - 若用户锁屏/切后台，系统闹钟会在约 12s 准时在锁屏全屏拉响。
+            await SystemAlarmScheduler.shared.scheduleTenSecondTestAlarm(seconds: 12.5)
         }
         countdownTask?.cancel()
         countdownTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled, let target = self.testTargetDate else { return }
                 let remaining = Int(ceil(target.timeIntervalSinceNow))
                 if remaining <= 0 {
                     self.testTargetDate = nil
                     self.testCountdown = 0
-                    // 仅当前台激活时由 App 接管测试响铃并取消后台测试闹钟；
-                    // 若用户已锁屏/切到后台，则交由 AlarmKit/系统通知独占响铃，避免锁屏双重响铃！
                     if self.remindersEnabled && UIApplication.shared.applicationState == .active {
                         NotificationScheduler.shared.cancelTenSecondTestNotification()
                         SystemAlarmScheduler.shared.cancelTenSecondTestAlarm()
-                        AlarmManagerService.shared.startAlarm()
+                        AlarmManagerService.shared.startAlarm(
+                            title: "打卡提醒 · 测试",
+                            message: "10 秒响铃与提醒界面测试成功，点击下方按钮或右上角关闭即可结束"
+                        )
                     }
                     return
                 } else if remaining != self.testCountdown {

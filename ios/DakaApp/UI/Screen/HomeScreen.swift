@@ -359,6 +359,12 @@ struct HomeScreen: View {
                 onDismiss: { showHistorySheet = false }
             )
         }
+        .onChange(of: alarmService.activeAlarm != nil) { isActive in
+            if isActive {
+                showDiagnosticsSheet = false
+                showHistorySheet = false
+            }
+        }
     }
 
     private var shieldBadgeInfo: (icon: String, title: String, bg: Color, fg: Color) {
@@ -604,7 +610,11 @@ private struct DiagnosticsAndTestSheetView: View {
 
                             Button {
                                 DakaHaptics.medium()
+                                let wasCounting = viewModel.testCountdown > 0
                                 viewModel.startTenSecondTest()
+                                if !wasCounting && viewModel.testCountdown > 0 {
+                                    onDismiss()
+                                }
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: isCounting ? "xmark.circle.fill" : "bell.badge.fill")
@@ -637,7 +647,8 @@ private struct DiagnosticsAndTestSheetView: View {
                     DiagnosticsCardView(
                         viewModel: viewModel,
                         alarmService: alarmService,
-                        defaultExpanded: true
+                        defaultExpanded: true,
+                        onBeforeFullScreenAlarm: onDismiss
                     )
                 }
                 .padding(16)

@@ -36,6 +36,9 @@ struct DakaStopAlarmIntent: LiveActivityIntent {
     }
 
     func perform() async throws -> some IntentResult {
+        if let uuid = UUID(uuidString: alarmID) {
+            try? AlarmManager.shared.stop(id: uuid)
+        }
         await SystemAlarmScheduler.shared.handleUserStoppedSystemAlarm(
             alarmID: alarmID,
             periodIndex: periodIndex,
@@ -105,6 +108,7 @@ final class SystemAlarmScheduler {
 
     private var observerTask: Task<Void, Never>?
     private var previouslyAlertingIds: Set<UUID> = []
+    private var recentlyCancelledTestAlarmId: String?
 
     private init() {}
 
@@ -179,12 +183,20 @@ final class SystemAlarmScheduler {
         let currentAlerting = Set(alarms.filter { $0.state == .alerting }.map(\.id))
         let currentCountdown = Set(alarms.filter { $0.state == .countdown }.map(\.id))
 
-        // 1. 新进入响铃态的系统闹钟 -> 立即标记冷却并停止应用内任何残余音频，杜绝双重响铃
+        // 1. 新进入响铃态的系统闹钟 -> 标记冷却；仅当非刚启动的前台测试闹钟时才清理残余音频，避免竞态误杀前台铃声
         let newlyAlerting = currentAlerting.subtracting(previouslyAlertingIds)
         for id in newlyAlerting {
+            let isCancelledTest = (id.uuidString == recentlyCancelledTestAlarmId)
+            if isCancelledTest {
+                try? AlarmManager.shared.stop(id: id)
+                try? AlarmManager.shared.cancel(id: id)
+                continue
+            }
             if let meta = metaMap[id.uuidString] {
                 await MainActor.run {
-                    AlarmManagerService.shared.stopAlarm(recordDismiss: false)
+                    if !AlarmManagerService.shared.isRecentlyStartedInForeground() {
+                        AlarmManagerService.shared.stopAlarm(recordDismiss: false)
+                    }
                     if meta.periodIndex >= 0 {
                         ReminderCoordinator.markTriggered(periodIndex: meta.periodIndex, source: "AlarmKitAlert")
                     }
@@ -193,7 +205,9 @@ final class SystemAlarmScheduler {
                 }
             } else {
                 await MainActor.run {
-                    AlarmManagerService.shared.stopAlarm(recordDismiss: false)
+                    if !AlarmManagerService.shared.isRecentlyStartedInForeground() {
+                        AlarmManagerService.shared.stopAlarm(recordDismiss: false)
+                    }
                 }
             }
             await NotificationScheduler.shared.clearBurstWaveNotifications()
@@ -335,9 +349,24 @@ final class SystemAlarmScheduler {
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
             if let str = defaults.string(forKey: testAlarmIdKey), let uuid = UUID(uuidString: str) {
+                recentlyCancelledTestAlarmId = str
+                try? AlarmManager.shared.stop(id: uuid)
                 try? AlarmManager.shared.cancel(id: uuid)
             }
             defaults.removeObject(forKey: testAlarmIdKey)
+        }
+        #endif
+    }
+
+    /// 立即停止所有正在响铃中的 AlarmKit 系统闹钟（防止从应用内点关闭后系统闹钟仍在后台响铃）
+    func stopAllAlertingSystemAlarms() {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            if let existing = try? AlarmManager.shared.alarms {
+                for alarm in existing where alarm.state == .alerting {
+                    try? AlarmManager.shared.stop(id: alarm.id)
+                }
+            }
         }
         #endif
     }
@@ -514,68 +543,47 @@ final class SystemAlarmScheduler {
         reminderId: String = ""
     ) async -> UUID? {
         let alarmId = UUID()
-        let snoozeBtn = AlarmButton(
-            text: LocalizedStringResource(stringLiteral: "\(snoozeMinutes)分钟后重响"),
-            textColor: .white,
-            systemImageName: "repeat.circle.fill"
-        )
         let stopBtn = AlarmButton(
             text: LocalizedStringResource(stringLiteral: "停止"),
             textColor: .white,
             systemImageName: "xmark.circle.fill"
         )
 
+        // 只保留系统原生停止按钮（✕），不展示无文字的 ↻ 稍后重响按钮，避免误点进入倒计时条；
+        // 未完成时段的后续提醒由调度器按间隔自动排期。
         let alertPresentation: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
             alertPresentation = AlarmPresentation.Alert(
-                title: LocalizedStringResource(stringLiteral: title),
-                secondaryButton: snoozeBtn,
-                secondaryButtonBehavior: .countdown
+                title: LocalizedStringResource(stringLiteral: title)
             )
         } else {
             alertPresentation = AlarmPresentation.Alert(
                 title: LocalizedStringResource(stringLiteral: title),
-                stopButton: stopBtn,
-                secondaryButton: snoozeBtn,
-                secondaryButtonBehavior: .countdown
+                stopButton: stopBtn
             )
         }
 
-        let countdownPresentation = AlarmPresentation.Countdown(
-            title: LocalizedStringResource(stringLiteral: "\(title) · 稍后重响中")
-        )
-        let presentation = AlarmPresentation(alert: alertPresentation, countdown: countdownPresentation)
+        let presentation = AlarmPresentation(alert: alertPresentation)
         let attributes = AlarmAttributes(
             presentation: presentation,
             metadata: DakaAlarmMetadata(),
             tintColor: Color(red: 0x4C/255, green: 0xAF/255, blue: 0x50/255)
         )
-        let countdownDuration = Alarm.CountdownDuration(
-            preAlert: nil,
-            postAlert: TimeInterval(max(snoozeMinutes, 1) * 60)
-        )
-        let sound: AlertConfiguration.AlertSound = Bundle.main.url(forResource: "alarm_notification", withExtension: "caf") != nil
-            ? .named("alarm_notification.caf")
-            : .default
 
         let stopIntent = DakaStopAlarmIntent(
             alarmID: alarmId.uuidString,
             periodIndex: periodIndex,
             reminderId: reminderId
         )
-        let secondaryIntent = DakaSnoozeAlarmIntent(
-            alarmID: alarmId.uuidString,
-            periodIndex: periodIndex,
-            reminderId: reminderId
-        )
 
+        // 使用苹果系统原生默认闹钟铃声（.default），100% 稳定响铃且突破静音/勿扰，避免早期 iOS 26 自定义 .named 静音坑
         let config = AlarmManager.AlarmConfiguration(
-            countdownDuration: countdownDuration,
+            countdownDuration: nil,
             schedule: schedule,
             attributes: attributes,
             stopIntent: stopIntent,
-            secondaryIntent: secondaryIntent,
-            sound: sound
+            secondaryIntent: nil,
+            sound: .default
         )
 
         do {

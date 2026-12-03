@@ -6,6 +6,7 @@ struct DiagnosticsCardView: View {
     @ObservedObject var viewModel: DakaViewModel
     @ObservedObject var alarmService: AlarmManagerService
     let defaultExpanded: Bool
+    var onBeforeFullScreenAlarm: (() -> Void)? = nil
 
     @State private var isExpanded: Bool
     @State private var tickCounter: Int = 0
@@ -19,11 +20,13 @@ struct DiagnosticsCardView: View {
     init(
         viewModel: DakaViewModel,
         alarmService: AlarmManagerService,
-        defaultExpanded: Bool = false
+        defaultExpanded: Bool = false,
+        onBeforeFullScreenAlarm: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.alarmService = alarmService
         self.defaultExpanded = defaultExpanded
+        self.onBeforeFullScreenAlarm = onBeforeFullScreenAlarm
         _isExpanded = State(initialValue: defaultExpanded)
     }
 
@@ -145,11 +148,13 @@ struct DiagnosticsCardView: View {
 
                     diagActionButton("一键自测(强提醒弹窗)") {
                         DiagnosticsStore.shared.recordSelfTest("自测：直接触发强提醒弹窗")
-                        AlarmManagerService.shared.startAlarm(
-                            title: "打卡提醒自测",
-                            message: "如果看到这个页面，说明强提醒链路可用"
-                        )
-                        viewModel.showToast("已触发强提醒弹窗自测")
+                        onBeforeFullScreenAlarm?()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            AlarmManagerService.shared.startAlarm(
+                                title: "打卡提醒自测",
+                                message: "如果看到这个页面并听到铃声，说明强提醒链路可用"
+                            )
+                        }
                         refreshDiagnostics()
                     }
 

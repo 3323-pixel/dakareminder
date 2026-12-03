@@ -50,6 +50,12 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
     private var vibrationTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var volumeObservation: NSKeyValueObservation?
+    private var lastForegroundAlarmStartedAt: Date?
+
+    func isRecentlyStartedInForeground(within seconds: TimeInterval = 4.0) -> Bool {
+        guard isRinging, let startedAt = lastForegroundAlarmStartedAt else { return false }
+        return Date().timeIntervalSince(startedAt) <= seconds
+    }
 
     private override init() {
         super.init()
@@ -199,6 +205,7 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
 
         let signCount = ManualSignManager.shared.getTodaySignCount()
         isRinging = true
+        lastForegroundAlarmStartedAt = (UIApplication.shared.applicationState == .active) ? Date() : nil
         UIApplication.shared.isIdleTimerDisabled = true
 
         DiagnosticsStore.shared.recordAlarmServiceStart()
@@ -240,8 +247,12 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
 
         stopMediaAndTimersOnly(restoreKeepAlive: true)
         isRinging = false
+        lastForegroundAlarmStartedAt = nil
         activeAlarm = nil
         UIApplication.shared.isIdleTimerDisabled = false
+        SystemAlarmScheduler.shared.cancelTenSecondTestAlarm()
+        SystemAlarmScheduler.shared.stopAllAlertingSystemAlarms()
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
 
         Task {
             await NotificationScheduler.shared.clearBurstWaveNotifications()
@@ -280,6 +291,7 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
         }
 
         guard let url = URL(string: signApp.urlScheme) else {
+            stopAlarm(recordDismiss: true, periodIndex: periodIndex)
             onErrorMessage("所选打卡平台配置无效，请在设置中重新选择")
             return
         }
@@ -291,10 +303,11 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
                     self.recordExternalLaunch(periodIndex: periodIndex, platformName: signApp.shortDisplayName)
                     self.stopAlarm(recordDismiss: true, periodIndex: periodIndex)
                 } else {
+                    self.stopAlarm(recordDismiss: true, periodIndex: periodIndex)
                     if signApp.isShortcut {
                         onErrorMessage("无法运行快捷指令「\(signApp.shortcutName)」，请确认系统「快捷指令」App 中已创建同名指令")
                     } else {
-                        onErrorMessage("打卡平台未安装或无法打开，请在设置中重新选择")
+                        onErrorMessage("打卡平台未安装或无法打开，已停止当前提醒，请在设置中重新选择")
                     }
                 }
             }
@@ -342,13 +355,18 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
     }
 
     private func startMusic() {
+        let session = AVAudioSession.sharedInstance()
         do {
-            let session = AVAudioSession.sharedInstance()
             // .playback 类别在 iOS 上会突破物理静音开关（Ring/Silent Switch），确保静音模式下仍能响铃
             try session.setCategory(.playback, mode: .default, options: [.duckOthers])
             try session.setActive(true)
         } catch {
-            print("[AlarmManagerService] AudioSession 配置失败: \(error.localizedDescription)")
+            do {
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } catch {
+                print("[AlarmManagerService] AudioSession 配置失败: \(error.localizedDescription)")
+            }
         }
 
         if let customURL = SettingsRepository.shared.customAlarmFileURL() {
@@ -358,9 +376,18 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
             print("[AlarmManagerService] 自定义铃声播放失败，自动回退默认铃声 alarm.mp3")
         }
 
-        if let defaultURL = Bundle.main.url(forResource: "alarm", withExtension: "mp3") {
-            _ = playAudioFile(at: defaultURL, label: "默认 MP3 铃声")
+        if let defaultURL = Bundle.main.url(forResource: "alarm", withExtension: "mp3"),
+           playAudioFile(at: defaultURL, label: "默认 MP3 铃声") {
+            return
         }
+
+        if let cafURL = Bundle.main.url(forResource: "alarm_notification", withExtension: "caf"),
+           playAudioFile(at: cafURL, label: "备用 CAF 铃声") {
+            return
+        }
+
+        // 所有音频文件播放都失败时，立即用系统警报音兜底，避免彻底无声
+        AudioServicesPlayAlertSound(1005)
     }
 
     private func resumeAlarmAudioIfNeeded() {
@@ -406,7 +433,11 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
             let feedback = UIImpactFeedbackGenerator(style: .heavy)
             feedback.prepare()
             while !Task.isCancelled && (self?.isRinging == true) {
-                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+                if self?.audioPlayer?.isPlaying != true {
+                    AudioServicesPlayAlertSound(1005)
+                } else {
+                    AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+                }
                 feedback.impactOccurred()
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }

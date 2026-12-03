@@ -10,7 +10,8 @@ struct SettingsScreen: View {
     @State private var intervalText: String = "15"
     @State private var intervalError: String?
     @State private var showAudioPicker: Bool = false
-    @State private var pendingRemindersToggle: Bool? = nil
+    @State private var showDisableInspectConfirm: Bool = false
+    @State private var inspectToggleResetToken: Int = 0
 
     var body: some View {
         ScrollView {
@@ -26,7 +27,8 @@ struct SettingsScreen: View {
                             isOn: Binding(
                                 get: { viewModel.remindersEnabled },
                                 set: { target in
-                                    pendingRemindersToggle = target
+                                    DakaHaptics.light()
+                                    viewModel.requestRemindersToggle(target)
                                 }
                             )
                         ) {
@@ -34,9 +36,10 @@ struct SettingsScreen: View {
                                 .font(.system(size: 16, weight: .medium))
                                 .foregroundColor(DakaColors.onSurface)
                         }
+                        .id(viewModel.remindersToggleResetToken)
                         .tint(DakaColors.primary)
 
-                        Text("关闭后停止响铃、后台刷新和全部本地通知；开启后恢复未完成提醒。")
+                        Text("关闭后停止响铃、后台刷新和全部本地通知；切换需经二次确认与算术验证，防止误触。")
                             .font(.system(size: 13))
                             .foregroundColor(DakaColors.onSurfaceVariant)
 
@@ -47,7 +50,8 @@ struct SettingsScreen: View {
                                     if enabled {
                                         onRequestPermission("后台增强")
                                     } else {
-                                        viewModel.setBackgroundEnhancementEnabled(false)
+                                        inspectToggleResetToken &+= 1
+                                        showDisableInspectConfirm = true
                                     }
                                 }
                             )
@@ -61,6 +65,7 @@ struct SettingsScreen: View {
                                     .foregroundColor(DakaColors.onSurfaceVariant)
                             }
                         }
+                        .id(inspectToggleResetToken)
                         .tint(DakaColors.primary)
                         .disabled(!viewModel.remindersEnabled)
 
@@ -363,34 +368,16 @@ struct SettingsScreen: View {
         .onChange(of: viewModel.checkIntervalMinutes) { newVal in
             intervalText = "\(newVal)"
         }
-        .overlay {
-            if let targetEnabled = pendingRemindersToggle {
-                ZStack {
-                    Color.black.opacity(0.45)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            pendingRemindersToggle = nil
-                        }
-                    CaptchaDialogView(
-                        periodName: "",
-                        isSubmitting: false,
-                        title: targetEnabled ? "确认启用提醒" : "确认关闭提醒",
-                        subtitle: targetEnabled
-                            ? "请完成以下计算题以重新启用全部防漏提醒"
-                            : "关闭后将停止全部闹钟与防漏提醒，为防误触请先完成计算题",
-                        confirmButtonText: targetEnabled ? "确认启用" : "确认关闭",
-                        onConfirm: { _ in
-                            pendingRemindersToggle = nil
-                            viewModel.setRemindersEnabled(targetEnabled)
-                        },
-                        onDismiss: {
-                            pendingRemindersToggle = nil
-                        }
-                    )
-                }
-                .transition(.opacity)
-                .zIndex(20)
+        .alert("确认关闭前台实时巡检？", isPresented: $showDisableInspectConfirm) {
+            Button("保持开启", role: .cancel) {
+                inspectToggleResetToken &+= 1
             }
+            Button("确认关闭", role: .destructive) {
+                viewModel.setBackgroundEnhancementEnabled(false)
+                inspectToggleResetToken &+= 1
+            }
+        } message: {
+            Text("关闭后，应用在前台打开期间将暂停秒级时段巡检，但系统闹钟与本地通知仍会照常工作。")
         }
         .fileImporter(
             isPresented: $showAudioPicker,

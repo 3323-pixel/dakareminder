@@ -242,4 +242,53 @@ final class DakaAppTests: XCTestCase {
         XCTAssertTrue(history[1].items.first?.completed == true)
         XCTAssertNotNil(history[1].items.first?.signTime)
     }
+
+    @MainActor
+    func testRemindersToggleTwoStepConfirmationFlow() {
+        let vm = DakaViewModel()
+        let original = vm.remindersEnabled
+        defer { vm.setRemindersEnabled(original) }
+
+        vm.setRemindersEnabled(true)
+        let token0 = vm.remindersToggleResetToken
+
+        // Step 1: 点击关闭总开关 -> 不直接关闭，进入原生 Alert 二次确认，并刷新开关重置 token
+        vm.requestRemindersToggle(false)
+        XCTAssertTrue(vm.remindersEnabled)
+        XCTAssertEqual(vm.pendingRemindersToggleAlert, false)
+        XCTAssertNil(vm.pendingRemindersToggleCaptcha)
+        XCTAssertNotEqual(vm.remindersToggleResetToken, token0)
+
+        // 取消后保持开启
+        vm.cancelRemindersToggleFlow()
+        XCTAssertTrue(vm.remindersEnabled)
+        XCTAssertNil(vm.pendingRemindersToggleAlert)
+        XCTAssertNil(vm.pendingRemindersToggleCaptcha)
+
+        // Step 1 -> Step 2 (算术验证) -> 确认关闭
+        vm.requestRemindersToggle(false)
+        vm.proceedRemindersToggleToCaptcha()
+        XCTAssertTrue(vm.remindersEnabled)
+        XCTAssertNil(vm.pendingRemindersToggleAlert)
+        XCTAssertEqual(vm.pendingRemindersToggleCaptcha, false)
+
+        vm.confirmRemindersToggleCaptcha()
+        XCTAssertFalse(vm.remindersEnabled)
+        XCTAssertNil(vm.pendingRemindersToggleCaptcha)
+    }
+
+    @MainActor
+    func testAlarmStartAndStopClearsActiveAlarmImmediately() {
+        SettingsRepository.shared.isRemindersEnabled = true
+        let svc = AlarmManagerService.shared
+        svc.stopAlarm(recordDismiss: false)
+
+        svc.startAlarm(title: "测试提醒", message: "10秒测试")
+        XCTAssertTrue(svc.isRinging)
+        XCTAssertNotNil(svc.activeAlarm)
+
+        svc.stopAlarm(recordDismiss: false)
+        XCTAssertFalse(svc.isRinging)
+        XCTAssertNil(svc.activeAlarm)
+    }
 }

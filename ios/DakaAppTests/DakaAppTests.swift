@@ -255,21 +255,30 @@ final class DakaAppTests: XCTestCase {
         // Step 1: 点击关闭总开关 -> 不直接关闭，进入原生 Alert 二次确认，并刷新开关重置 token
         vm.requestRemindersToggle(false)
         XCTAssertTrue(vm.remindersEnabled)
-        XCTAssertEqual(vm.pendingRemindersToggleAlert, false)
+        XCTAssertTrue(vm.showRemindersToggleAlert)
+        XCTAssertEqual(vm.pendingRemindersToggleTarget, false)
         XCTAssertNil(vm.pendingRemindersToggleCaptcha)
         XCTAssertNotEqual(vm.remindersToggleResetToken, token0)
 
         // 取消后保持开启
         vm.cancelRemindersToggleFlow()
         XCTAssertTrue(vm.remindersEnabled)
-        XCTAssertNil(vm.pendingRemindersToggleAlert)
+        XCTAssertFalse(vm.showRemindersToggleAlert)
         XCTAssertNil(vm.pendingRemindersToggleCaptcha)
 
-        // Step 1 -> Step 2 (算术验证) -> 确认关闭
+        // 模拟 SwiftUI 顺序 A：按钮回调先执行，随后 Alert 绑定置 false -> 验证码不能被清空
         vm.requestRemindersToggle(false)
         vm.proceedRemindersToggleToCaptcha()
+        vm.showRemindersToggleAlert = false
         XCTAssertTrue(vm.remindersEnabled)
-        XCTAssertNil(vm.pendingRemindersToggleAlert)
+        XCTAssertEqual(vm.pendingRemindersToggleCaptcha, false)
+
+        // 模拟 SwiftUI 顺序 B：Alert 绑定先置 false，随后按钮回调执行 -> 验证码依然正常弹出
+        vm.cancelRemindersToggleFlow()
+        vm.requestRemindersToggle(false)
+        vm.showRemindersToggleAlert = false
+        vm.proceedRemindersToggleToCaptcha()
+        XCTAssertTrue(vm.remindersEnabled)
         XCTAssertEqual(vm.pendingRemindersToggleCaptcha, false)
 
         vm.confirmRemindersToggleCaptcha()

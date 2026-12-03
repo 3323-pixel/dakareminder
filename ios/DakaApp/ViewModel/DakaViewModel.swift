@@ -36,7 +36,10 @@ final class DakaViewModel: ObservableObject {
     @Published var testCountdown: Int = 0
     @Published var isTestingGuardian: Bool = false
     /// 「启用提醒」总开关防误触两步确认状态：先原生 Alert 二次确认，再根层级全屏算术验证
-    @Published var pendingRemindersToggleAlert: Bool? = nil
+    /// 将弹窗可见性（showRemindersToggleAlert）与目标值（pendingRemindersToggleTarget）分离，
+    /// 彻底避免 SwiftUI Alert 关闭回调（set(false)）误清验证码状态。
+    @Published var showRemindersToggleAlert: Bool = false
+    @Published var pendingRemindersToggleTarget: Bool = false
     @Published var pendingRemindersToggleCaptcha: Bool? = nil
     @Published var remindersToggleResetToken: Int = 0
 
@@ -139,25 +142,25 @@ final class DakaViewModel: ObservableObject {
         guard targetEnabled != remindersEnabled else { return }
         remindersToggleResetToken &+= 1
         pendingRemindersToggleCaptcha = nil
-        pendingRemindersToggleAlert = targetEnabled
+        pendingRemindersToggleTarget = targetEnabled
+        showRemindersToggleAlert = true
     }
 
     func cancelRemindersToggleFlow() {
-        pendingRemindersToggleAlert = nil
+        showRemindersToggleAlert = false
         pendingRemindersToggleCaptcha = nil
         remindersToggleResetToken &+= 1
     }
 
     func proceedRemindersToggleToCaptcha() {
-        guard let target = pendingRemindersToggleAlert else { return }
-        pendingRemindersToggleAlert = nil
-        pendingRemindersToggleCaptcha = target
+        showRemindersToggleAlert = false
+        pendingRemindersToggleCaptcha = pendingRemindersToggleTarget
     }
 
     func confirmRemindersToggleCaptcha() {
         guard let target = pendingRemindersToggleCaptcha else { return }
         pendingRemindersToggleCaptcha = nil
-        pendingRemindersToggleAlert = nil
+        showRemindersToggleAlert = false
         setRemindersEnabled(target)
         remindersToggleResetToken &+= 1
     }

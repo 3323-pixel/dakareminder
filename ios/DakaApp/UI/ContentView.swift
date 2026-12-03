@@ -190,24 +190,21 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.18), value: alarmService.activeAlarm != nil)
         // 「启用提醒」总开关第一步：原生 Alert 二次确认（防误触滑关）
         .alert(
-            viewModel.pendingRemindersToggleAlert == false ? "确认关闭全部提醒？" : "确认重新启用提醒？",
-            isPresented: Binding(
-                get: { viewModel.pendingRemindersToggleAlert != nil },
-                set: { if !$0 { viewModel.cancelRemindersToggleFlow() } }
-            )
+            viewModel.pendingRemindersToggleTarget == false ? "确认关闭全部提醒？" : "确认重新启用提醒？",
+            isPresented: $viewModel.showRemindersToggleAlert
         ) {
-            Button(viewModel.pendingRemindersToggleAlert == false ? "保持开启" : "取消", role: .cancel) {
+            Button(viewModel.pendingRemindersToggleTarget == false ? "保持开启" : "取消", role: .cancel) {
                 viewModel.cancelRemindersToggleFlow()
             }
             Button(
-                viewModel.pendingRemindersToggleAlert == false ? "继续验证关闭" : "继续验证开启",
-                role: viewModel.pendingRemindersToggleAlert == false ? .destructive : nil
+                viewModel.pendingRemindersToggleTarget == false ? "继续验证关闭" : "继续验证开启",
+                role: viewModel.pendingRemindersToggleTarget == false ? .destructive : nil
             ) {
                 viewModel.proceedRemindersToggleToCaptcha()
             }
         } message: {
             Text(
-                viewModel.pendingRemindersToggleAlert == false
+                viewModel.pendingRemindersToggleTarget == false
                     ? "关闭后将停止全部系统闹钟、本地通知和防漏巡检，极易错过重要打卡。如确认要关闭，下一步需完成算术验证。"
                     : "重新启用后将立即恢复所有未完成时段的防漏闹钟与提醒调度，下一步需完成算术验证。"
             )

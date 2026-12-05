@@ -26,3 +26,7 @@ ios/DerivedData/
 ios/build/
 *.xcuserdata
 xcuserdata/
+
+# 个人软著申报材料与本地商店截图（切勿提交到公开仓库）
+copyright_materials/
+screenshots/

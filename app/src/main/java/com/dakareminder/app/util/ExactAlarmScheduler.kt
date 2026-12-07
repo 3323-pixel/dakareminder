@@ -538,17 +538,19 @@ object ExactAlarmScheduler {
         }
         val nowMillis = System.currentTimeMillis()
         periods.forEach { period ->
-            if (period.completed || period.impossibleToday || period.missedWindow) return@forEach
-            if (period.survivalDeadlineMillis <= nowMillis) return@forEach
-            if (ruleConfig.resolvedMode() == CheckInRuleMode.FLEXIBLE_QUOTA && period.waitingPreviousSlotName != null) {
-                return@forEach
-            }
+            // 今日已完成、已过期或已跨过今日可打上限 -> 直接排明天基准时间与明天基准极限冲刺闹钟
             DEADLINE_WARNING_LEAD_MINUTES.forEachIndexed { stageIdx, leadMin ->
-                val warnAtMillis = period.survivalDeadlineMillis - leadMin * 60_000L
-                if (warnAtMillis <= nowMillis + 5_000L) return@forEachIndexed
-                if (period.exactStartTriggerMillis > 0L && warnAtMillis < period.exactStartTriggerMillis) {
-                    return@forEachIndexed
-                }
+                val warnAtMillis = if (!period.completed && !period.impossibleToday && !period.missedWindow && period.survivalDeadlineMillis > nowMillis) {
+                    val todayWarn = period.survivalDeadlineMillis - leadMin * 60_000L
+                    if (todayWarn > nowMillis + 5_000L && (period.exactStartTriggerMillis <= 0L || todayWarn >= period.exactStartTriggerMillis)) {
+                        todayWarn
+                    } else {
+                        computeTomorrowBaseWarnMillis(period, ruleConfig, leadMin)
+                    }
+                } else {
+                    computeTomorrowBaseWarnMillis(period, ruleConfig, leadMin)
+                } ?: return@forEachIndexed
+
                 val requestCode = DEADLINE_WARN_REQUEST_CODE_BASE + period.signIndex * 10 + stageIdx
                 val intent = Intent(context, AlarmReceiver::class.java).apply {
                     action = ACTION_DEADLINE_WARNING_ALARM
@@ -563,13 +565,31 @@ object ExactAlarmScheduler {
                 )
                 try {
                     AlarmWakeup.schedule(context, warnAtMillis, pendingIntent)
-                    val dt = java.time.Instant.ofEpochMilli(warnAtMillis).atZone(ZoneId.systemDefault()).toLocalTime()
+                    val dt = java.time.Instant.ofEpochMilli(warnAtMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
                     println("[ExactAlarmScheduler] 已调度极限冲刺预警: ${period.name} 截止前${leadMin}分 @ $dt")
                 } catch (e: SecurityException) {
                     println("[ExactAlarmScheduler] 调度极限冲刺预警失败: ${e.message}")
                 }
             }
         }
+    }
+
+    private fun computeTomorrowBaseWarnMillis(
+        period: SignChecker.TimePeriod,
+        ruleConfig: CheckInRuleConfig,
+        leadMin: Int
+    ): Long? {
+        val tomorrow = LocalDate.now().plusDays(1)
+        val tomorrowStartMs = LocalDateTime.of(tomorrow, LocalTime.of(period.baseStartHour, period.baseStartMinute))
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val tomorrowEndMs = CheckInRuleEngine.computeRawWindowEndMillis(
+            today = tomorrow,
+            endHour = period.baseEndHour,
+            endMinute = period.baseEndMinute,
+            mode = ruleConfig.resolvedMode()
+        )
+        val warnMs = tomorrowEndMs - leadMin * 60_000L
+        return if (warnMs >= tomorrowStartMs && warnMs > System.currentTimeMillis() + 5_000L) warnMs else null
     }
 
     fun cancelDeadlineWarningAlarms(context: Context, periodIndex: Int) {

@@ -46,6 +46,7 @@ data class DakaUiState(
     val signHistory: List<ManualSignManager.DailyHistoryEntry> = emptyList(),
     val showCaptcha: Boolean = false,
     val captchaPeriodIndex: Int = -1,
+    val captchaBackdateBeforeMillis: Long? = null,
     val isSubmittingSign: Boolean = false,
     val showPreSignConfirm: Boolean = false,
     val preSignPeriodIndex: Int = -1,
@@ -422,8 +423,18 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 is CheckInRuleEngine.SignEligibility.PastWindow -> {
-                    _uiState.update {
-                        it.copy(errorMessage = "「${eligibility.periodName}」已超过最晚极限时间（有效时段 ${eligibility.rangeText}），本次已无法打卡")
+                    if (ruleConfig.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL) {
+                        _uiState.update {
+                            it.copy(
+                                showCaptcha = true,
+                                captchaPeriodIndex = periodIndex,
+                                captchaBackdateBeforeMillis = targetSlot.latestDeadlineMillis
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(errorMessage = "「${eligibility.periodName}」已超过最晚极限时间（有效时段 ${eligibility.rangeText}），本次已无法打卡")
+                        }
                     }
                 }
                 is CheckInRuleEngine.SignEligibility.ImpossibleToday -> {
@@ -500,6 +511,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(
                         showCaptcha = false,
                         captchaPeriodIndex = -1,
+                        captchaBackdateBeforeMillis = null,
                         errorMessage = null,
                         isSubmittingSign = false
                     ) }
@@ -508,8 +520,6 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                     println("[DakaViewModel] 打卡失败: ${e.message}")
                     _uiState.update { it.copy(
                         errorMessage = e.message ?: "打卡失败",
-                        showCaptcha = false,
-                        captchaPeriodIndex = -1,
                         isSubmittingSign = false
                     ) }
                 }
@@ -521,6 +531,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(
             showCaptcha = false,
             captchaPeriodIndex = -1,
+            captchaBackdateBeforeMillis = null,
             isSubmittingSign = false
         ) }
     }
@@ -532,7 +543,8 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             showPreSignConfirm = false,
             preSignPeriodIndex = -1,
             showCaptcha = true,
-            captchaPeriodIndex = periodIndex
+            captchaPeriodIndex = periodIndex,
+            captchaBackdateBeforeMillis = null
         ) }
     }
 

@@ -303,6 +303,7 @@ class MainActivity : ComponentActivity() {
                     CaptchaDialog(
                         periodName = resolvedName,
                         enableActualTimePicker = isIntervalMode,
+                        backdateBeforeMillis = uiState.captchaBackdateBeforeMillis,
                         onConfirm = {
                             viewModel.confirmManualSign(uiState.captchaPeriodIndex)
                         },

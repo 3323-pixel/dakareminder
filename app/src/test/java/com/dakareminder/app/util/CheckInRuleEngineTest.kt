@@ -392,4 +392,91 @@ class CheckInRuleEngineTest {
         assertTrue(flexAfter12[2].impossibleToday)
         assertEquals("16:00", CheckInRuleEngine.formatSurvivalDeadlineHm(flexAfter12[0].survivalDeadlineMillis, zone))
     }
+
+    @Test
+    fun backdateMorningAfter1200_restoresThreeQuota_andLocksAfternoonCooldown() {
+        val cfg = CheckInRuleConfig(
+            mode = CheckInRuleMode.PERIOD_INTERVAL.storageValue,
+            minIntervalMinutes = 240
+        )
+        val periods = CheckInRuleConfig.WIDE_THREE_PERIODS
+        val now1205 = ms(12, 5)
+
+        // 12:05 尝试把上午时间填为 12:00 或 12:02 -> 必须拒绝（已超上午 12:00 极限）
+        assertNotNull(
+            CheckInRuleEngine.validateCustomSignTime(
+                targetSlotIndex = 0,
+                candidateMillis = ms(12, 0),
+                config = cfg,
+                configuredPeriods = periods,
+                existingSignTimesByStableId = emptyMap(),
+                today = today,
+                nowMillis = now1205,
+                zoneId = zone
+            )
+        )
+
+        // 12:05 补记实际在 11:50 已打完的上午卡 -> 允许通过，且下午立即进入 4 小时冷却（15:50 解锁），可打次数恢复为 3/3
+        assertNull(
+            CheckInRuleEngine.validateCustomSignTime(
+                targetSlotIndex = 0,
+                candidateMillis = ms(11, 50),
+                config = cfg,
+                configuredPeriods = periods,
+                existingSignTimesByStableId = emptyMap(),
+                today = today,
+                nowMillis = now1205,
+                zoneId = zone
+            )
+        )
+
+        val resolvedAfterBackdate = CheckInRuleEngine.resolveTodaySlots(
+            config = cfg,
+            configuredPeriods = periods,
+            completedSignTimesByStableId = mapOf(periods[0].stableId to ms(11, 50)),
+            today = today,
+            nowMillis = now1205,
+            zoneId = zone
+        )
+        assertEquals(3, CheckInRuleEngine.computeMaxAchievableCountToday(resolvedAfterBackdate, now1205))
+        assertEquals(ms(15, 50), resolvedAfterBackdate[1].earliestAllowedSignMillis)
+        assertFalse(resolvedAfterBackdate[1].isActiveForReminder(now1205))
+
+        // 验证临近极限 15 分钟时的全屏强提醒标题与文案升级
+        val slotsAt1145 = CheckInRuleEngine.resolveTodaySlots(
+            config = cfg,
+            configuredPeriods = periods,
+            completedSignTimesByStableId = emptyMap(),
+            today = today,
+            nowMillis = ms(11, 45),
+            zoneId = zone
+        ).map { s ->
+            SignChecker.TimePeriod(
+                stableId = s.stableId,
+                name = s.name,
+                startHour = s.effectiveStartHour,
+                startMinute = s.effectiveStartMinute,
+                endHour = s.effectiveEndHour,
+                endMinute = s.effectiveEndMinute,
+                signIndex = s.index,
+                exactStartTriggerMillis = s.exactStartTriggerMillis,
+                latestDeadlineMillis = s.latestDeadlineMillis,
+                fullTargetSurvivalMillis = s.fullTargetSurvivalMillis,
+                survivalDeadlineMillis = s.survivalDeadlineMillis,
+                earliestAllowedSignMillis = s.earliestAllowedSignMillis,
+                completed = s.completed,
+                impossibleToday = s.impossibleToday,
+                missedWindow = s.missedWindow
+            )
+        }
+        val (urgentTitle, urgentMsg) = CheckInRuleEngine.buildAlarmTitleAndMessage(
+            targetPeriod = slotsAt1145[0],
+            allPeriods = slotsAt1145,
+            ruleCfg = cfg,
+            nowMillis = ms(11, 45)
+        )
+        assertEquals("极限时间预警", urgentTitle)
+        assertTrue(urgentMsg.contains("12:00"))
+        assertTrue(urgentMsg.contains("15 分钟"))
+    }
 }

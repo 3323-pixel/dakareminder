@@ -194,8 +194,13 @@ class DakaJobService : JobService() {
                 return true
             }
             println("[DakaJobService] 手动模式 - 需要提醒！")
-            DiagnosticsStore.recordJobCheck("手动模式：未完成 -> 提醒")
-            AlarmService.startAlarm(applicationContext, periodIndex = currentPeriod.signIndex)
+            val (alarmTitle, msg) = com.dakareminder.app.util.CheckInRuleEngine.buildAlarmTitleAndMessage(
+                targetPeriod = currentPeriod,
+                allPeriods = SignChecker.getAllPeriods(applicationContext),
+                ruleCfg = SettingsCache.getCheckInRuleConfig()
+            )
+            DiagnosticsStore.recordJobCheck(if (alarmTitle == "极限时间预警") "手动模式：极限截止冲刺提醒" else "手动模式：未完成 -> 提醒")
+            AlarmService.startAlarm(applicationContext, title = alarmTitle, message = msg, periodIndex = currentPeriod.signIndex)
             ReminderCoordinator.markTriggered(applicationContext, currentPeriod.signIndex, "Job")
             ExactAlarmScheduler.scheduleNextFollowUpAlarm(applicationContext, currentPeriod.signIndex)
             println("[DakaJobService] 手动模式 - 已记录提醒时段: ${currentDate}_${currentPeriod.signIndex}")

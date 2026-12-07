@@ -229,6 +229,7 @@ fun ManualSignPeriodItem(
         }
     }
 
+    val canBackdatePastPeriod = mode == CheckInRuleMode.PERIOD_INTERVAL && isPast
     val actionText = when {
         record.impossibleToday -> "已跨今日"
         isWaitingPrev -> "待上一项"
@@ -236,6 +237,7 @@ fun ManualSignPeriodItem(
         isWaitingPeriodStart -> "${String.format("%02d:%02d", record.baseStartHour, record.baseStartMinute)}可打"
         isInActiveWindow -> "确认已打"
         canConfirmNow -> if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) "确认打卡" else "提前确认"
+        canBackdatePastPeriod -> "补记已打"
         else -> "已过时段"
     }
 
@@ -312,8 +314,10 @@ fun ManualSignPeriodItem(
                         }
                     }
 
-                    val survHm = record.survivalDeadlineMillis?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
-                    val fullSurvHm = record.fullTargetSurvivalMillis?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
+                    val survMsVal = record.survivalDeadlineMillis
+                    val fullSurvMsVal = record.fullTargetSurvivalMillis
+                    val survHm = survMsVal?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
+                    val fullSurvHm = fullSurvMsVal?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
                     val subLine = when {
                         record.impossibleToday -> {
                             if (record.previousSignMillis != null) {
@@ -323,7 +327,7 @@ fun ManualSignPeriodItem(
                             }
                         }
                         mode != CheckInRuleMode.FIXED && isPast -> {
-                            "已超过最晚极限 ${survHm ?: record.baseTimeRange}（本次缺卡，今日无法打满 ${totalTargetCount} 次）"
+                            "已过最晚极限 ${survHm ?: record.baseTimeRange}（若截止前已在官方平台打完，可点右侧「补记已打」）"
                         }
                         isCooldown -> {
                             val remainMin = ((unlockAt - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
@@ -341,9 +345,7 @@ fun ManualSignPeriodItem(
                         }
                         mode == CheckInRuleMode.FLEXIBLE_QUOTA -> {
                             if (!record.completed && fullSurvHm != null && survHm != null &&
-                                record.fullTargetSurvivalMillis != null && record.survivalDeadlineMillis != null &&
-                                record.fullTargetSurvivalMillis < record.survivalDeadlineMillis &&
-                                nowMillis >= record.fullTargetSurvivalMillis
+                                fullSurvMsVal < survMsVal && nowMillis >= fullSurvMsVal
                             ) {
                                 "已超满${totalTargetCount}次极限($fullSurvHm) · 保剩余次数最晚极限 $survHm"
                             } else if (!record.completed && survHm != null) {
@@ -405,8 +407,8 @@ fun ManualSignPeriodItem(
                         modifier = Modifier.size(30.dp)
                     )
                 } else if (!isInActiveWindow || isManualOnly) {
-                    // 冷却中 / 等待中同样保持按钮可点，点按会给出清晰说明或一键校准上次打卡时间
-                    val clickableForHint = canConfirmNow || isCooldown || isWaitingPrev || isWaitingPeriodStart || record.impossibleToday
+                    // 冷却中 / 等待中 / 补记已打同样保持按钮可点
+                    val clickableForHint = canConfirmNow || isCooldown || isWaitingPrev || isWaitingPeriodStart || record.impossibleToday || canBackdatePastPeriod
                     Button(
                         onClick = onSign,
                         enabled = clickableForHint,
@@ -496,9 +498,10 @@ fun CaptchaDialog(
     onDismiss: () -> Unit,
     isSubmitting: Boolean = false,
     enableActualTimePicker: Boolean = false,
-    title: String = "打卡验证",
+    backdateBeforeMillis: Long? = null,
+    title: String = if (backdateBeforeMillis != null) "补记打卡验证" else "打卡验证",
     subtitle: String = if (periodName.isBlank()) "请完成以下计算题以确认打卡" else "请完成以下计算题以确认「$periodName」打卡",
-    confirmButtonText: String = "确认打卡"
+    confirmButtonText: String = if (backdateBeforeMillis != null) "确认补记" else "确认打卡"
 ) {
     val (num1, num2) = remember { generateCaptchaPair() }
     val correctAnswer = num1 + num2
@@ -507,11 +510,19 @@ fun CaptchaDialog(
     var showError by remember { mutableStateOf(false) }
     var timeError by remember { mutableStateOf<String?>(null) }
 
-    // 实际打卡时间选择：0=刚刚, 5=5分前, 10=10分前, 20=20分前, -1=自定义HH:mm
-    var selectedAgoMinutes by remember { mutableIntStateOf(0) }
-    val initNow = remember { LocalTime.now() }
-    var customHour by remember { mutableStateOf(String.format("%02d", initNow.hour)) }
-    var customMin by remember { mutableStateOf(String.format("%02d", initNow.minute)) }
+    val isBackdateOnly = backdateBeforeMillis != null
+    // 实际打卡时间选择：0=刚刚, 5=5分前, 10=10分前, -1=自定义HH:mm（过点补记强制进入自定义）
+    var selectedAgoMinutes by remember(isBackdateOnly) { mutableIntStateOf(if (isBackdateOnly) -1 else 0) }
+    val initTime = remember(backdateBeforeMillis) {
+        if (backdateBeforeMillis != null) {
+            Instant.ofEpochMilli((backdateBeforeMillis - 10 * 60_000L).coerceAtLeast(0L))
+                .atZone(ZoneId.systemDefault()).toLocalTime()
+        } else {
+            LocalTime.now()
+        }
+    }
+    var customHour by remember(backdateBeforeMillis) { mutableStateOf(String.format("%02d", initTime.hour)) }
+    var customMin by remember(backdateBeforeMillis) { mutableStateOf(String.format("%02d", initTime.minute)) }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -546,31 +557,37 @@ fun CaptchaDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (enableActualTimePicker) {
+                if (enableActualTimePicker || isBackdateOnly) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "在官方平台实际打卡时间（用于起算下次间隔）：",
+                            text = if (isBackdateOnly && backdateBeforeMillis != null) {
+                                "请填写截止前在官方平台已完成刷脸的实际时间（须早于 ${CheckInRuleEngine.formatSurvivalDeadlineHm(backdateBeforeMillis)}）："
+                            } else {
+                                "在官方平台实际打卡时间（用于起算下次间隔）："
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(0 to "刚刚", 5 to "5分前", 10 to "10分前", -1 to "自定义").forEach { (mins, label) ->
-                                FilterChip(
-                                    selected = selectedAgoMinutes == mins,
-                                    onClick = {
-                                        selectedAgoMinutes = mins
-                                        timeError = null
-                                    },
-                                    label = { Text(label, fontSize = 11.sp, maxLines = 1) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                        if (!isBackdateOnly) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(0 to "刚刚", 5 to "5分前", 10 to "10分前", -1 to "自定义").forEach { (mins, label) ->
+                                    FilterChip(
+                                        selected = selectedAgoMinutes == mins,
+                                        onClick = {
+                                            selectedAgoMinutes = mins
+                                            timeError = null
+                                        },
+                                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                         if (selectedAgoMinutes == -1) {
@@ -672,13 +689,13 @@ fun CaptchaDialog(
                             }
 
                             var customTs: Long? = null
-                            if (enableActualTimePicker) {
-                                if (selectedAgoMinutes > 0) {
+                            if (enableActualTimePicker || isBackdateOnly) {
+                                if (!isBackdateOnly && selectedAgoMinutes > 0) {
                                     val candidate = System.currentTimeMillis() - selectedAgoMinutes * 60_000L
                                     val startOfToday = LocalDateTime.of(LocalDate.now(), LocalTime.MIN)
                                         .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                                     customTs = candidate.coerceAtLeast(startOfToday)
-                                } else if (selectedAgoMinutes == -1) {
+                                } else if (isBackdateOnly || selectedAgoMinutes == -1) {
                                     val h = customHour.toIntOrNull()
                                     val m = customMin.toIntOrNull()
                                     if (h == null || m == null || h !in 0..23 || m !in 0..59) {
@@ -689,6 +706,10 @@ fun CaptchaDialog(
                                     val candidate = dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                                     if (candidate > System.currentTimeMillis() + 60_000L) {
                                         timeError = "实际打卡时间不能晚于当前时间"
+                                        return@Button
+                                    }
+                                    if (backdateBeforeMillis != null && candidate >= backdateBeforeMillis) {
+                                        timeError = "补记时间必须早于本次极限截止 ${CheckInRuleEngine.formatSurvivalDeadlineHm(backdateBeforeMillis)}"
                                         return@Button
                                     }
                                     customTs = candidate

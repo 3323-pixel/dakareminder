@@ -313,6 +313,51 @@ object CheckInRuleEngine {
     }
 
     /**
+     * 统一生成全屏强提醒 / 后台兜底唤醒的标题与提示文案（含最晚极限时间与 30 分钟内紧急倒计时警示）
+     */
+    fun buildAlarmTitleAndMessage(
+        targetPeriod: SignChecker.TimePeriod?,
+        allPeriods: List<SignChecker.TimePeriod>,
+        ruleCfg: CheckInRuleConfig,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<String, String> {
+        val isIntervalMode = ruleCfg.resolvedMode() != CheckInRuleMode.FIXED
+        val isUrgentSurvival = isIntervalMode &&
+            targetPeriod != null &&
+            targetPeriod.survivalDeadlineMillis > nowMillis &&
+            (targetPeriod.survivalDeadlineMillis - nowMillis) <= 35 * 60_000L
+
+        val title = if (isUrgentSurvival) "极限时间预警" else "打卡提醒"
+        val msg = if (isUrgentSurvival && targetPeriod != null) {
+            val limitText = formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)
+            val remainMins = ((targetPeriod.survivalDeadlineMillis - nowMillis + 59_999L) / 60_000L).coerceAtLeast(1L)
+            val totalSlots = allPeriods.size
+            val maxAchievable = allPeriods.count {
+                it.completed || (!it.impossibleToday && !it.missedWindow && nowMillis < it.latestDeadlineMillis)
+            }
+            val consequence = if (maxAchievable >= totalSlots) {
+                "超过 $limitText 今日将无法打满 ${totalSlots} 次"
+            } else {
+                "超过 $limitText 将再缺一次（今日最多仅剩 ${maxAchievable} 次）"
+            }
+            "紧急！「${targetPeriod.name}」最晚极限 $limitText（仅剩 ${remainMins} 分钟），$consequence！"
+        } else if (targetPeriod != null && ruleCfg.effectiveMinIntervalMinutes() > 0 && targetPeriod.signIndex > 0) {
+            val limitHint = if (targetPeriod.survivalDeadlineMillis > 0L) {
+                "（最晚极限 ${formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)}）"
+            } else ""
+            "「${targetPeriod.name}」间隔已满足$limitHint，请前往官方平台打卡并回本应用确认"
+        } else if (targetPeriod != null) {
+            val limitHint = if (isIntervalMode && targetPeriod.survivalDeadlineMillis > 0L) {
+                "（最晚极限 ${formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)}）"
+            } else ""
+            "请及时完成「${targetPeriod.name}」$limitHint，完成后回本应用验证确认"
+        } else {
+            "请及时完成今日打卡"
+        }
+        return title to msg
+    }
+
+    /**
      * 计算当前时刻今日最多还能完成几次打卡（含已完成次数）
      */
     fun computeMaxAchievableCountToday(

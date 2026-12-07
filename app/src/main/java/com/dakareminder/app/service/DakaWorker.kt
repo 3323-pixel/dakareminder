@@ -86,9 +86,14 @@ class DakaWorker(
                 return Result.success()
             }
             println("[DakaWorker] 需要提醒！")
-            DiagnosticsStore.recordWorkerCheck("未完成 -> 提醒")
+            val (alarmTitle, msg) = com.dakareminder.app.util.CheckInRuleEngine.buildAlarmTitleAndMessage(
+                targetPeriod = currentPeriod,
+                allPeriods = SignChecker.getAllPeriods(context),
+                ruleCfg = SettingsCache.getCheckInRuleConfig()
+            )
+            DiagnosticsStore.recordWorkerCheck(if (alarmTitle == "极限时间预警") "极限截止冲刺提醒" else "未完成 -> 提醒")
 
-            AlarmService.startAlarm(context, periodIndex = currentPeriod.signIndex)
+            AlarmService.startAlarm(context, title = alarmTitle, message = msg, periodIndex = currentPeriod.signIndex)
             ReminderCoordinator.markTriggered(context, currentPeriod.signIndex, "Worker")
             ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, currentPeriod.signIndex)
         } else {

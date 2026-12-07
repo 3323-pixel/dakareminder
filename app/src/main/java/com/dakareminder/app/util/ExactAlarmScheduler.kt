@@ -64,19 +64,30 @@ object ExactAlarmScheduler {
         cancelAllAlarms(context)
 
         val periods = SignChecker.getAllPeriods(context)
+        val nowMillis = System.currentTimeMillis()
         periods.forEach { period ->
-            val time = LocalTime.of(period.startHour, period.startMinute)
             val requestCode = getRequestCode(period.signIndex) ?: return@forEach
-            scheduleAlarm(context, alarmManager, time, requestCode, period.signIndex)
+            if (period.completed || period.impossibleToday) {
+                // 今日已完成或已跨过今日可打上限 -> 直接排明天基准时间
+                val baseTime = LocalTime.of(period.baseStartHour, period.baseStartMinute)
+                scheduleTomorrowAlarm(context, baseTime, requestCode, period.signIndex)
+            } else if (period.exactStartTriggerMillis > nowMillis) {
+                scheduleExactMillisAlarm(context, period.exactStartTriggerMillis, requestCode, period.signIndex)
+            } else {
+                // 今日起点已过（若仍在当前窗口内，由下方 scheduleFollowUpForCurrentPeriodIfNeeded 接管循环提醒）
+                val baseTime = LocalTime.of(period.baseStartHour, period.baseStartMinute)
+                scheduleTomorrowAlarm(context, baseTime, requestCode, period.signIndex)
+            }
         }
 
-        // 调度家属通知闹钟（每个时段结束前15分钟）
+        // 调度家属通知闹钟（每个时段有效截止前 15 分钟）
         scheduleGuardianAlarms(context, alarmManager, periods)
 
         println("[ExactAlarmScheduler] 已调度所有精确闹钟")
         DiagnosticsStore.recordExactAlarmSchedule(
             periods.joinToString(separator = " | ") { p ->
-                "${p.name}=${String.format("%02d:%02d", p.startHour, p.startMinute)}"
+                val tag = if (p.completed) "✓" else String.format("%02d:%02d", p.startHour, p.startMinute)
+                "${p.name}=$tag"
             }
         )
     }
@@ -89,47 +100,43 @@ object ExactAlarmScheduler {
         scheduleFollowUpForCurrentPeriodIfNeeded(appContext)
     }
 
-    /**
-     * 调度单个时间点的精确闹钟
-     */
-    private fun scheduleAlarm(
+    private fun scheduleExactMillisAlarm(
         context: Context,
-        alarmManager: AlarmManager,
-        time: LocalTime,
+        triggerAtMillis: Long,
         requestCode: Int,
         periodIndex: Int
     ) {
-        val now = LocalDateTime.now()
-        var targetDateTime = LocalDateTime.of(LocalDate.now(), time)
-
-        // 如果今天的时间已经过了，调度到明天
-        if (targetDateTime.isBefore(now)) {
-            targetDateTime = targetDateTime.plusDays(1)
-        }
-
-        val triggerAtMillis = targetDateTime
-            .atZone(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
-
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = "com.example.daka.EXACT_ALARM"
             putExtra("period_index", periodIndex)
         }
-
         val pendingIntent = PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         try {
             AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
-            println("[ExactAlarmScheduler] 已调度闹钟: periodIndex=$periodIndex, time=$targetDateTime, now=$now")
+            val targetDt = java.time.Instant.ofEpochMilli(triggerAtMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
+            println("[ExactAlarmScheduler] 已调度今日精确闹钟: periodIndex=$periodIndex, time=$targetDt")
         } catch (e: SecurityException) {
             println("[ExactAlarmScheduler] 调度闹钟失败 (权限问题): ${e.message}")
         }
+    }
+
+    private fun scheduleTomorrowAlarm(
+        context: Context,
+        time: LocalTime,
+        requestCode: Int,
+        periodIndex: Int
+    ) {
+        val targetDateTime = LocalDateTime.of(LocalDate.now().plusDays(1), time)
+        val triggerAtMillis = targetDateTime
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        scheduleExactMillisAlarm(context, triggerAtMillis, requestCode, periodIndex)
     }
 
     /**
@@ -167,14 +174,16 @@ object ExactAlarmScheduler {
             DiagnosticsStore.recordFollowUpSchedule("未调度：未找到时段 period=$periodIndex")
             return false
         }
-        val periodEnd = LocalDateTime.of(
-            LocalDate.now(),
-            LocalTime.of(period.endHour, period.endMinute)
-        )
+        val periodEndMillis = if (period.latestDeadlineMillis > 0L) {
+            period.latestDeadlineMillis
+        } else {
+            LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute, 59))
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
         val nextTrigger = java.time.Instant.ofEpochMilli(triggerAtMillis)
             .atZone(ZoneId.systemDefault())
             .toLocalDateTime()
-        if (!LocalDateTime.now().isBefore(periodEnd) || !nextTrigger.isBefore(periodEnd)) {
+        if (System.currentTimeMillis() >= periodEndMillis || triggerAtMillis >= periodEndMillis) {
             cancelFollowUpAlarm(context, periodIndex)
             DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束或下次补提醒超出时段 period=$periodIndex")
             return false
@@ -254,10 +263,14 @@ object ExactAlarmScheduler {
             return scheduleNextFollowUpAlarm(context, currentPeriod.signIndex, state.lastRemindedAt)
         }
         val nowMillis = System.currentTimeMillis()
-        val periodEndMillis = LocalDateTime.of(
-            LocalDate.now(),
-            LocalTime.of(currentPeriod.endHour, currentPeriod.endMinute)
-        ).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val periodEndMillis = if (currentPeriod.latestDeadlineMillis > 0L) {
+            currentPeriod.latestDeadlineMillis
+        } else {
+            LocalDateTime.of(
+                LocalDate.now(),
+                LocalTime.of(currentPeriod.endHour, currentPeriod.endMinute, 59)
+            ).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
         val restored = FollowUpTiming.restoreTriggerMillis(nowMillis, state.nextFollowUpAt, periodEndMillis)
         if (restored > 0L) {
             DiagnosticsStore.recordFollowUpSchedule("恢复已保存补提醒 period=${currentPeriod.signIndex}")
@@ -339,33 +352,29 @@ object ExactAlarmScheduler {
             return
         }
 
+        val nowMillis = System.currentTimeMillis()
         periods.forEach { period ->
-            val endTime = LocalTime.of(period.endHour, period.endMinute)
-            val startTime = LocalTime.of(period.startHour, period.startMinute)
-
-            // Bug #4 fix: skip periods shorter than 15 minutes
-            val durationMinutes = java.time.Duration.between(startTime, endTime).toMinutes()
-            if (durationMinutes < 15) {
-                println("[ExactAlarmScheduler] 时段 ${period.name} 不足15分钟，跳过家属通知闹钟")
+            val requestCode = GUARDIAN_REQUEST_CODE_BASE + period.signIndex
+            val baseEnd = LocalTime.of(period.baseEndHour, period.baseEndMinute)
+            val baseStart = LocalTime.of(period.baseStartHour, period.baseStartMinute)
+            if (java.time.Duration.between(baseStart, baseEnd).toMinutes() < 15) {
                 return@forEach
             }
 
-            val guardianTime = endTime.minusMinutes(15)
-            val requestCode = GUARDIAN_REQUEST_CODE_BASE + period.signIndex
-
-            val now = LocalDateTime.now()
-            var targetDateTime = LocalDateTime.of(LocalDate.now(), guardianTime)
-            if (targetDateTime.isBefore(now)) {
-                targetDateTime = targetDateTime.plusDays(1)
+            val triggerAtMillis: Long = if (!period.completed && !period.impossibleToday && period.latestDeadlineMillis > 0L) {
+                val todayGuardianMillis = period.latestDeadlineMillis - 15 * 60_000L
+                if (todayGuardianMillis > nowMillis && (period.latestDeadlineMillis - period.exactStartTriggerMillis) >= 15 * 60_000L) {
+                    todayGuardianMillis
+                } else {
+                    LocalDateTime.of(LocalDate.now().plusDays(1), baseEnd.minusMinutes(15))
+                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
+            } else {
+                LocalDateTime.of(LocalDate.now().plusDays(1), baseEnd.minusMinutes(15))
+                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             }
 
-            val triggerAtMillis = targetDateTime
-                .atZone(ZoneId.systemDefault())
-                .toInstant()
-                .toEpochMilli()
-
             val timeRange = "${String.format("%02d:%02d", period.startHour, period.startMinute)}-${String.format("%02d:%02d", period.endHour, period.endMinute)}"
-
             val intent = Intent(context, AlarmReceiver::class.java).apply {
                 action = ACTION_GUARDIAN_CHECK
                 putExtra("period_index", period.signIndex)
@@ -382,7 +391,8 @@ object ExactAlarmScheduler {
 
             try {
                 AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
-                println("[ExactAlarmScheduler] 已调度家属通知闹钟: ${period.name}, time=$targetDateTime")
+                val targetDt = java.time.Instant.ofEpochMilli(triggerAtMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
+                println("[ExactAlarmScheduler] 已调度家属通知闹钟: ${period.name}, time=$targetDt")
             } catch (e: SecurityException) {
                 println("[ExactAlarmScheduler] 调度家属通知闹钟失败: ${e.message}")
             }
@@ -401,7 +411,7 @@ object ExactAlarmScheduler {
         }
 
         val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex } ?: return
-        val endTime = LocalTime.of(period.endHour, period.endMinute)
+        val endTime = LocalTime.of(period.baseEndHour, period.baseEndMinute)
         val guardianTime = endTime.minusMinutes(15)
 
         val tomorrow = LocalDate.now().plusDays(1)
@@ -412,7 +422,7 @@ object ExactAlarmScheduler {
             .toInstant()
             .toEpochMilli()
 
-        val timeRange = "${String.format("%02d:%02d", period.startHour, period.startMinute)}-${String.format("%02d:%02d", period.endHour, period.endMinute)}"
+        val timeRange = "${String.format("%02d:%02d", period.baseStartHour, period.baseStartMinute)}-${String.format("%02d:%02d", period.baseEndHour, period.baseEndMinute)}"
 
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_GUARDIAN_CHECK
@@ -529,7 +539,7 @@ object ExactAlarmScheduler {
     private fun getTimeForPeriod(context: Context, periodIndex: Int): LocalTime? {
         val period = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
         return if (period != null) {
-            LocalTime.of(period.startHour, period.startMinute)
+            LocalTime.of(period.baseStartHour, period.baseStartMinute)
         } else {
             null
         }

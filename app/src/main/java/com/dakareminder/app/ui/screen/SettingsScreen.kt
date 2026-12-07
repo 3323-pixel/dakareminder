@@ -38,6 +38,7 @@ import com.dakareminder.app.update.AppUpdateManager
 import com.dakareminder.app.update.UpdatePhase
 import com.dakareminder.app.update.UpdateUiState
 import com.dakareminder.app.util.AppConstants
+import com.dakareminder.app.util.CheckInRuleConfig
 import com.dakareminder.app.util.ReminderCapability
 import java.time.format.DateTimeFormatter
 
@@ -52,6 +53,9 @@ fun SettingsScreen(
     onRequestPermission: (String) -> Unit = {},
     checkIntervalMinutes: Int = AppConstants.DEFAULT_CHECK_INTERVAL_MINUTES,
     onSaveCheckIntervalMinutes: (Int) -> Unit = {},
+    checkInRuleConfig: CheckInRuleConfig = CheckInRuleConfig(),
+    onSaveCheckInRuleConfig: (CheckInRuleConfig, Boolean) -> Unit = { _, _ -> },
+    onApplyWidePeriodsPreset: () -> Unit = {},
     timePeriods: List<TimePeriodSettings.PeriodConfig> = emptyList(),
     onEditPeriod: (TimePeriodSettings.PeriodConfig) -> Unit = {},
     onResetPeriods: () -> Unit = {},
@@ -290,9 +294,12 @@ fun SettingsScreen(
         // ============================================================
         SettingsGroupHeader(title = "核心打卡设置", badge = "最常用")
 
-        // 1.1 每日打卡时段（最核心）
+        // 1.1 每日打卡规则与时段（最核心）
         TimePeriodSettingsCard(
             periods = timePeriods,
+            ruleConfig = checkInRuleConfig,
+            onSaveRuleConfig = onSaveCheckInRuleConfig,
+            onApplyWidePeriodsPreset = onApplyWidePeriodsPreset,
             onEditPeriod = onEditPeriod,
             onResetToDefault = onResetPeriods,
             onAddPeriod = onAddPeriod,

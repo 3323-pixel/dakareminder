@@ -11,7 +11,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import com.dakareminder.app.util.CheckInRuleConfig
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -55,6 +59,8 @@ class SettingsRepository(private val context: Context) {
         private val LAST_GUARDIAN_PUSH_KEY = stringPreferencesKey("last_guardian_push_summary")
         private val ALARM_SOUND_URI_KEY = stringPreferencesKey("alarm_sound_uri")
         private val ALARM_SOUND_NAME_KEY = stringPreferencesKey("alarm_sound_name")
+        private val CHECK_IN_RULE_JSON_KEY = stringPreferencesKey("check_in_rule_config_v1")
+        private val ruleJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         fun isManualOnly(target: String): Boolean =
             target.isBlank() || target == SIGN_MODE_MANUAL_ONLY
@@ -205,6 +211,27 @@ class SettingsRepository(private val context: Context) {
             preferences[ALARM_SOUND_URI_KEY] = uri
             preferences[ALARM_SOUND_NAME_KEY] = name
         }
+    }
+
+    val checkInRuleConfig: Flow<CheckInRuleConfig> = context.dataStore.data.map { preferences ->
+        val raw = preferences[CHECK_IN_RULE_JSON_KEY].orEmpty()
+        if (raw.isBlank()) {
+            CheckInRuleConfig()
+        } else {
+            runCatching { ruleJson.decodeFromString<CheckInRuleConfig>(raw).sanitized() }
+                .getOrDefault(CheckInRuleConfig())
+        }
+    }
+
+    suspend fun getCheckInRuleConfigOnce(): CheckInRuleConfig = checkInRuleConfig.first()
+
+    suspend fun saveCheckInRuleConfig(config: CheckInRuleConfig) {
+        val clean = config.sanitized()
+        val encoded = ruleJson.encodeToString(clean)
+        context.dataStore.edit { preferences ->
+            preferences[CHECK_IN_RULE_JSON_KEY] = encoded
+        }
+        SettingsCache.updateCheckInRuleConfig(clean)
     }
 
     suspend fun clearAlarmSound() {

@@ -18,12 +18,25 @@ import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.DakaWorkerScheduler
 import com.dakareminder.app.update.AppUpdateManager
 import com.dakareminder.app.update.UpdateUiState
+import com.dakareminder.app.util.CheckInRuleConfig
+import com.dakareminder.app.util.CheckInRuleEngine
+import com.dakareminder.app.util.CheckInRuleMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalTime
+
+data class CooldownGuardInfo(
+    val slotIndex: Int,
+    val slotName: String,
+    val previousSlotIndex: Int,
+    val previousSignMillis: Long,
+    val unlockAtMillis: Long,
+    val requiredMinutes: Int
+)
 
 data class DakaUiState(
     val isLoading: Boolean = false,
@@ -37,6 +50,9 @@ data class DakaUiState(
     val showPreSignConfirm: Boolean = false,
     val preSignPeriodIndex: Int = -1,
     val timePeriods: List<TimePeriodSettings.PeriodConfig> = emptyList(),
+    val checkInRuleConfig: CheckInRuleConfig = CheckInRuleConfig(),
+    val calibratingRecord: ManualSignManager.PeriodRecord? = null,
+    val cooldownGuardInfo: CooldownGuardInfo? = null,
     val editingPeriod: TimePeriodSettings.PeriodConfig? = null,
     val checkIntervalMinutes: Int = AppConstants.CHECK_INTERVAL_MINUTES,
     val tempReminders: List<TemporaryReminder> = emptyList(),
@@ -72,12 +88,51 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         // 检查是否是新的一天
         SignCacheManager.isNewDay()
         loadSettings()
+        loadCheckInRuleConfig()
         loadSignAppTarget()
         loadCheckInterval()
         loadTimePeriods()
         loadTempReminders()
         loadGuardianSettings()
         loadAlarmSoundSettings()
+    }
+
+    private fun loadCheckInRuleConfig() {
+        viewModelScope.launch {
+            settingsRepository.checkInRuleConfig.collect { cfg ->
+                SettingsCache.updateCheckInRuleConfig(cfg)
+                _uiState.update { it.copy(checkInRuleConfig = cfg) }
+                loadManualSignRecords()
+            }
+        }
+    }
+
+    fun saveCheckInRuleConfig(newConfig: CheckInRuleConfig, autoWidePeriodsIfDefault: Boolean = false) {
+        viewModelScope.launch {
+            val clean = newConfig.sanitized()
+            if (autoWidePeriodsIfDefault && clean.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL) {
+                val current = timePeriodSettings.getAllPeriods()
+                if (current == TimePeriodSettings.DEFAULT_PERIODS) {
+                    timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+                    loadTimePeriods()
+                }
+            }
+            settingsRepository.saveCheckInRuleConfig(clean)
+            _uiState.update { it.copy(checkInRuleConfig = clean) }
+            manualSignManager.refreshRuntimeCache()
+            loadManualSignRecords()
+            ExactAlarmScheduler.rescheduleAlarms(context)
+        }
+    }
+
+    fun applyWideThreePeriodsPreset() {
+        viewModelScope.launch {
+            timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+            loadTimePeriods()
+            manualSignManager.refreshRuntimeCache()
+            loadManualSignRecords()
+            ExactAlarmScheduler.rescheduleAlarms(context)
+        }
     }
 
     private fun loadSignAppTarget() {
@@ -296,74 +351,143 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestManualSign(periodIndex: Int) {
         viewModelScope.launch {
-            val currentTime = LocalTime.now()
-            val uiPeriods = _uiState.value.timePeriods
-            val periodConfig = uiPeriods.firstOrNull { it.index == periodIndex }
-            val period = if (periodConfig != null) {
-                SignChecker.TimePeriod(
-                    stableId = periodConfig.stableId,
-                    name = periodConfig.name,
-                    startHour = periodConfig.startHour,
-                    startMinute = periodConfig.startMinute,
-                    endHour = periodConfig.endHour,
-                    endMinute = periodConfig.endMinute,
-                    signIndex = periodConfig.index
-                )
-            } else {
-                SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
-            }
-
-            if (period == null) {
-                _uiState.update { it.copy(errorMessage = "无效的时段") }
-                return@launch
-            }
-            val endTime = LocalTime.of(period.endHour, period.endMinute)
-            if (currentTime.isAfter(endTime)) {
-                _uiState.update { it.copy(
-                    errorMessage = "${period.name}打卡时段已结束（${period.startHour}:${period.startMinute.toString().padStart(2, '0')}-${period.endHour}:${period.endMinute.toString().padStart(2, '0')}）"
-                ) }
-                return@launch
-            }
-
-            // 检查是否已打卡
             if (manualSignManager.isPeriodCompleted(periodIndex)) {
-                _uiState.update { it.copy(
-                    errorMessage = "该时段已经打过卡了"
-                ) }
+                _uiState.update { it.copy(errorMessage = "该项已经打过卡了") }
                 return@launch
             }
 
-            // 先显示温馨提示确认
-            _uiState.update { it.copy(
-                showPreSignConfirm = true,
-                preSignPeriodIndex = periodIndex
-            ) }
+            val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+            val periods = timePeriodSettings.getAllPeriods()
+            val records = manualSignManager.getTodayRecords()
+            val signMap = records.filter { it.completed && it.signTime != null }
+                .associate { it.periodStableId to it.signTime!! }
+            val nowMillis = System.currentTimeMillis()
+            val resolvedSlots = CheckInRuleEngine.resolveTodaySlots(
+                config = ruleConfig,
+                configuredPeriods = periods,
+                completedSignTimesByStableId = signMap,
+                today = LocalDate.now(),
+                nowMillis = nowMillis
+            )
+            val targetSlot = resolvedSlots.firstOrNull { it.index == periodIndex }
+            if (targetSlot == null) {
+                _uiState.update { it.copy(errorMessage = "无效的打卡项") }
+                return@launch
+            }
+
+            when (val eligibility = CheckInRuleEngine.evaluateSignEligibility(targetSlot, ruleConfig, nowMillis)) {
+                is CheckInRuleEngine.SignEligibility.Allowed -> {
+                    _uiState.update {
+                        it.copy(
+                            showPreSignConfirm = true,
+                            preSignPeriodIndex = periodIndex
+                        )
+                    }
+                }
+                is CheckInRuleEngine.SignEligibility.CooldownLocked -> {
+                    val prevIdx = records
+                        .filter { it.completed && it.periodIndex < periodIndex }
+                        .maxByOrNull { it.signTime ?: 0L }
+                        ?.periodIndex ?: (periodIndex - 1).coerceAtLeast(0)
+                    _uiState.update {
+                        it.copy(
+                            cooldownGuardInfo = CooldownGuardInfo(
+                                slotIndex = periodIndex,
+                                slotName = targetSlot.name,
+                                previousSlotIndex = prevIdx,
+                                previousSignMillis = eligibility.previousSignMillis,
+                                unlockAtMillis = eligibility.unlockAtMillis,
+                                requiredMinutes = eligibility.requiredMinutes
+                            )
+                        )
+                    }
+                }
+                is CheckInRuleEngine.SignEligibility.WaitingPreviousSlot -> {
+                    _uiState.update {
+                        it.copy(errorMessage = "请先完成「${eligibility.previousSlotName}」打卡确认，再记录下一项")
+                    }
+                }
+                is CheckInRuleEngine.SignEligibility.WaitingPeriodStart -> {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = "已满足间隔，但尚未进入「${eligibility.periodName}」时段（${eligibility.startText} 开始），请到点后再去官方平台打卡"
+                        )
+                    }
+                }
+                is CheckInRuleEngine.SignEligibility.PastWindow -> {
+                    _uiState.update {
+                        it.copy(errorMessage = "「${eligibility.periodName}」打卡时段已结束（${eligibility.rangeText}）")
+                    }
+                }
+                is CheckInRuleEngine.SignEligibility.ImpossibleToday -> {
+                    val prevText = CheckInRuleEngine.formatMillisHm(eligibility.previousSignMillis)
+                    val gapText = CheckInRuleEngine.formatDurationShort(eligibility.requiredMinutes)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = "距上次记录（$prevText）满 $gapText 已跨过今日 24:00。若您实际在官方平台打卡时间更早，请点击上一条已完成记录右侧的「校准时间」修正。"
+                        )
+                    }
+                }
+            }
         }
     }
 
-    fun confirmManualSign(periodIndex: Int) {
+    fun dismissCooldownGuard() {
+        _uiState.update { it.copy(cooldownGuardInfo = null) }
+    }
+
+    fun openCalibrateSignTime(periodIndex: Int) {
+        val target = _uiState.value.manualSignRecords.firstOrNull { it.periodIndex == periodIndex && it.completed }
+        _uiState.update {
+            it.copy(
+                cooldownGuardInfo = null,
+                calibratingRecord = target
+            )
+        }
+    }
+
+    fun dismissCalibrateSignTime() {
+        _uiState.update { it.copy(calibratingRecord = null) }
+    }
+
+    fun confirmCalibrateSignTime(periodIndex: Int, newSignTimeMillis: Long) {
+        viewModelScope.launch {
+            val result = manualSignManager.updateCompletedSignTime(periodIndex, newSignTimeMillis)
+            result.fold(
+                onSuccess = {
+                    ExactAlarmScheduler.rescheduleAlarms(context)
+                    loadManualSignRecords()
+                    _uiState.update { it.copy(calibratingRecord = null, errorMessage = null) }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(errorMessage = e.message ?: "校准时间失败") }
+                }
+            )
+        }
+    }
+
+    fun confirmManualSign(periodIndex: Int, customSignTimeMillis: Long? = null) {
         viewModelScope.launch {
             if (_uiState.value.isSubmittingSign) return@launch
             _uiState.update { it.copy(isSubmittingSign = true) }
 
-            // 执行打卡（验证码已在 CaptchaDialog 内部校验通过）
-            val result = manualSignManager.recordSign(periodIndex)
+            val result = manualSignManager.recordSign(periodIndex, customSignTimeMillis)
 
             result.fold(
                 onSuccess = { record ->
                     println("[DakaViewModel] 打卡成功: 时段=${record.periodIndex}, 总次数=${record.totalCount}")
                     SignCacheManager.saveSignCount(record.totalCount)
                     SignCacheManager.savePeriodCompleted(record.periodIndex)
-                    println("[DakaViewModel] 手动打卡已写入缓存: signCount=${record.totalCount}, period=${record.periodIndex}")
                     ReminderStateRepository.markPeriodCompleted(context, record.periodIndex)
                     ExactAlarmScheduler.cancelFollowUpAlarm(context, record.periodIndex)
+                    // 立即按实际打卡时间重算并重排后续槽位精确闹钟（如 +4小时解锁闹钟）
+                    ExactAlarmScheduler.rescheduleAlarms(context)
                     if (com.dakareminder.app.data.SignPlatformLaunchTracker.lastLaunch?.periodIndex == record.periodIndex) {
                         com.dakareminder.app.data.SignPlatformLaunchTracker.clear()
                     }
                     com.dakareminder.app.service.AlarmService.stopAlarm(context)
                     com.dakareminder.app.ui.AlarmActivity.finishIfShowing(context)
 
-                    // 刷新记录
                     loadManualSignRecords()
 
                     _uiState.update { it.copy(

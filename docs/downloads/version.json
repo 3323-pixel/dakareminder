@@ -1,9 +1,9 @@
 {
-  "version_name": "1.12",
-  "version_code": 13,
-  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.12-release.apk",
-  "sha256": "d72f2cbf06312c70d081b48ef2bcc9e3d373c5f17d18844adaca289a0c09b735",
-  "size_bytes": 6307390,
-  "notes": "1. 开启 R8 全量代码裁剪与资源压缩，保留原默认铃声，安装包从 26.8 MB 极致瘦身至 6.0 MB（缩小 77.6%）\n2. 完整包含应用内在线更新、最低 1 分钟高频提醒、总开关防误触验证码（总和 ≤ 10）与四级分类设置页",
+  "version_name": "1.13",
+  "version_code": 14,
+  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.13-release.apk",
+  "sha256": "4063442112c2870303ef13fde2fc634bd2ed43897f52b95d487522b18504596e",
+  "size_bytes": 6340158,
+  "notes": "1. 新增多地区打卡规则兼容：支持「固定时段」「早中晚+间隔（默认满4小时）」「全天按次」三种模式\n2. 间隔模式下自动拦截未满间隔误早打，支持选填实际打卡时间与事后校准，确认后动态顺延精确闹钟",
   "mandatory": false
 }

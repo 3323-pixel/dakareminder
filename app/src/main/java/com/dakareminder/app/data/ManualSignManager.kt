@@ -1,11 +1,15 @@
 package com.dakareminder.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.dakareminder.app.util.CheckInRuleConfig
+import com.dakareminder.app.util.CheckInRuleEngine
+import com.dakareminder.app.util.CheckInRuleMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -15,11 +19,12 @@ import kotlinx.serialization.json.Json
 import java.time.LocalDate
 
 /**
- * 手动打卡记录管理器（含纯本地近 30 天历史归档）
+ * 手动打卡记录管理器（兼容固定时段、早中晚+间隔、全天按次三种规则，含纯本地近 30 天历史归档）
  */
 class ManualSignManager(private val context: Context) {
 
     private val timePeriodSettings = TimePeriodSettings(context)
+    private val settingsRepository = SettingsRepository(context)
 
     companion object {
         private val Context.manualSignDataStore by preferencesDataStore(name = "manual_sign")
@@ -31,6 +36,21 @@ class ManualSignManager(private val context: Context) {
         const val MAX_HISTORY_DAYS = 30
 
         private val json = Json { ignoreUnknownKeys = true }
+
+        @Volatile
+        private var cachedDate: String = ""
+
+        @Volatile
+        private var cachedSignTimesByStableId: Map<String, Long> = emptyMap()
+
+        fun getCachedSignTimesToday(today: LocalDate = LocalDate.now()): Map<String, Long> {
+            return if (cachedDate == today.toString()) cachedSignTimesByStableId else emptyMap()
+        }
+
+        private fun updateRuntimeCache(dateStr: String, map: Map<String, Long>) {
+            cachedDate = dateStr
+            cachedSignTimesByStableId = map
+        }
 
         fun upsertHistoryEntry(
             existing: List<DailyHistoryEntry>,
@@ -70,6 +90,30 @@ class ManualSignManager(private val context: Context) {
         }
     }
 
+    private fun extractSignTimesMap(
+        prefs: Preferences,
+        baseSlots: List<CheckInRuleEngine.BaseSlotSpec>
+    ): Map<String, Long> {
+        val map = mutableMapOf<String, Long>()
+        for (slot in baseSlots) {
+            val completed = prefs[periodCompletedKey(slot.stableId)] == 1
+            val ts = prefs[periodTimeKey(slot.stableId)] ?: 0L
+            if (completed && ts > 0L) {
+                map[slot.stableId] = ts
+            }
+        }
+        return map
+    }
+
+    suspend fun refreshRuntimeCache() {
+        checkAndResetIfNewDay()
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+        val periods = timePeriodSettings.getAllPeriods()
+        val baseSlots = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
+        val prefs = context.manualSignDataStore.data.first()
+        updateRuntimeCache(LocalDate.now().toString(), extractSignTimesMap(prefs, baseSlots))
+    }
+
     /**
      * 检查是否需要重置（新的一天）
      */
@@ -88,7 +132,7 @@ class ManualSignManager(private val context: Context) {
     }
 
     /**
-     * 重置每日数据
+     * 重置每日数据（清理固定时段与弹性按次两套槽位）
      */
     private suspend fun resetDailyData(today: String) {
         val periods = timePeriodSettings.getAllPeriods()
@@ -103,7 +147,13 @@ class ManualSignManager(private val context: Context) {
                 preferences[periodTimeKey(period.stableId)] = 0L
                 preferences[periodCompletedKey(period.stableId)] = 0
             }
+            for (idx in 0 until CheckInRuleConfig.MAX_FLEXIBLE_COUNT) {
+                val flexId = "flex_slot_$idx"
+                preferences[periodTimeKey(flexId)] = 0L
+                preferences[periodCompletedKey(flexId)] = 0
+            }
         }
+        updateRuntimeCache(today, emptyMap())
     }
 
     suspend fun resetNow() {
@@ -111,29 +161,21 @@ class ManualSignManager(private val context: Context) {
         resetDailyData(today)
     }
 
-    /**
-     * 获取今日打卡次数
-     */
     suspend fun getTodaySignCount(): Int {
-        checkAndResetIfNewDay()
-        return context.manualSignDataStore.data.first()[SIGN_COUNT] ?: 0
+        return getTodayRecords().count { it.completed }
     }
 
-    /**
-     * 获取今日打卡次数 Flow
-     */
     fun getTodaySignCountFlow(): Flow<Int> {
         return context.manualSignDataStore.data.map { preferences ->
             preferences[SIGN_COUNT] ?: 0
         }
     }
 
-    /**
-     * 检查某个时段是否已打卡
-     */
     suspend fun isPeriodCompleted(periodIndex: Int): Boolean {
         checkAndResetIfNewDay()
-        val stableId = timePeriodSettings.getAllPeriods()
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+        val periods = timePeriodSettings.getAllPeriods()
+        val stableId = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
             .firstOrNull { it.index == periodIndex }
             ?.stableId
             ?: return false
@@ -141,79 +183,148 @@ class ManualSignManager(private val context: Context) {
     }
 
     /**
-     * 记录打卡
+     * 记录打卡（支持传入实际官方平台打卡时间 customSignTimeMillis）
      */
-    suspend fun recordSign(periodIndex: Int): Result<SignRecord> {
+    suspend fun recordSign(periodIndex: Int, customSignTimeMillis: Long? = null): Result<SignRecord> {
         checkAndResetIfNewDay()
-
-        val stableId = timePeriodSettings.getAllPeriods()
-            .firstOrNull { it.index == periodIndex }
-            ?.stableId
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+        val periods = timePeriodSettings.getAllPeriods()
+        val baseSlots = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
+        val targetSpec = baseSlots.firstOrNull { it.index == periodIndex }
             ?: return Result.failure(IllegalStateException("无效的时段"))
 
-        // 检查是否已经打过卡
-        if (isPeriodCompleted(periodIndex)) {
+        val prefs = context.manualSignDataStore.data.first()
+        if (prefs[periodCompletedKey(targetSpec.stableId)] == 1) {
             return Result.failure(IllegalStateException("该时段已经打过卡了"))
         }
 
-        val now = System.currentTimeMillis()
-        val currentCount = getTodaySignCount()
-        val newCount = currentCount + 1
+        val existingMap = extractSignTimesMap(prefs, baseSlots)
+        val nowMillis = System.currentTimeMillis()
+        val recordTimestamp = customSignTimeMillis ?: nowMillis
 
-        context.manualSignDataStore.edit { preferences ->
-            preferences[SIGN_COUNT] = newCount
-
-            preferences[periodTimeKey(stableId)] = now
-            preferences[periodCompletedKey(stableId)] = 1
+        if (customSignTimeMillis != null || ruleConfig.resolvedMode() != CheckInRuleMode.FIXED) {
+            val validationErr = CheckInRuleEngine.validateCustomSignTime(
+                targetSlotIndex = periodIndex,
+                candidateMillis = recordTimestamp,
+                config = ruleConfig,
+                configuredPeriods = periods,
+                existingSignTimesByStableId = existingMap,
+                today = LocalDate.now(),
+                nowMillis = nowMillis
+            )
+            if (validationErr != null) {
+                return Result.failure(IllegalStateException(validationErr))
+            }
         }
+
+        val updatedMap = existingMap.toMutableMap().apply { put(targetSpec.stableId, recordTimestamp) }
+        val newCount = updatedMap.size
+
+        context.manualSignDataStore.edit { edit ->
+            edit[SIGN_COUNT] = newCount
+            edit[periodTimeKey(targetSpec.stableId)] = recordTimestamp
+            edit[periodCompletedKey(targetSpec.stableId)] = 1
+        }
+        updateRuntimeCache(LocalDate.now().toString(), updatedMap)
         archiveCurrentSnapshot(LocalDate.now().toString())
 
-        println("[ManualSignManager] 打卡成功: 时段=$periodIndex, 总次数=$newCount")
-        return Result.success(SignRecord(periodIndex, stableId, now, newCount))
+        println("[ManualSignManager] 打卡成功: 时段=$periodIndex(${targetSpec.name}), 时间=$recordTimestamp, 总次数=$newCount")
+        return Result.success(SignRecord(periodIndex, targetSpec.stableId, recordTimestamp, newCount))
     }
 
     /**
-     * 获取某个时段的打卡时间
+     * 校准今日已完成打卡项的实际打卡时间（重新校验前后 4 小时间隔并联动更新后续闹钟）
      */
+    suspend fun updateCompletedSignTime(periodIndex: Int, newSignTimeMillis: Long): Result<SignRecord> {
+        checkAndResetIfNewDay()
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+        val periods = timePeriodSettings.getAllPeriods()
+        val baseSlots = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
+        val targetSpec = baseSlots.firstOrNull { it.index == periodIndex }
+            ?: return Result.failure(IllegalStateException("无效的时段"))
+
+        val prefs = context.manualSignDataStore.data.first()
+        if (prefs[periodCompletedKey(targetSpec.stableId)] != 1) {
+            return Result.failure(IllegalStateException("该时段尚未打卡，无法校准时间"))
+        }
+
+        val existingWithoutSelf = extractSignTimesMap(prefs, baseSlots).toMutableMap().apply {
+            remove(targetSpec.stableId)
+        }
+        val validationErr = CheckInRuleEngine.validateCustomSignTime(
+            targetSlotIndex = periodIndex,
+            candidateMillis = newSignTimeMillis,
+            config = ruleConfig,
+            configuredPeriods = periods,
+            existingSignTimesByStableId = existingWithoutSelf,
+            today = LocalDate.now(),
+            nowMillis = System.currentTimeMillis()
+        )
+        if (validationErr != null) {
+            return Result.failure(IllegalStateException(validationErr))
+        }
+
+        val updatedMap = existingWithoutSelf.apply { put(targetSpec.stableId, newSignTimeMillis) }
+        context.manualSignDataStore.edit { edit ->
+            edit[periodTimeKey(targetSpec.stableId)] = newSignTimeMillis
+            edit[SIGN_COUNT] = updatedMap.size
+        }
+        updateRuntimeCache(LocalDate.now().toString(), updatedMap)
+        archiveCurrentSnapshot(LocalDate.now().toString())
+
+        return Result.success(SignRecord(periodIndex, targetSpec.stableId, newSignTimeMillis, updatedMap.size))
+    }
+
     suspend fun getPeriodSignTime(periodIndex: Int): Long? {
         checkAndResetIfNewDay()
-        val stableId = timePeriodSettings.getAllPeriods()
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
+        val periods = timePeriodSettings.getAllPeriods()
+        val stableId = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
             .firstOrNull { it.index == periodIndex }
             ?.stableId
             ?: return null
-        val key = periodTimeKey(stableId)
-        val time = context.manualSignDataStore.data.first()[key] ?: 0L
-        return if (time > 0) time else null
+        val time = context.manualSignDataStore.data.first()[periodTimeKey(stableId)] ?: 0L
+        return if (time > 0L) time else null
     }
 
     /**
-     * 获取所有打卡记录（今日）
+     * 获取今日所有槽位及动态间隔解析结果
      */
     suspend fun getTodayRecords(): List<PeriodRecord> {
         checkAndResetIfNewDay()
         val prefs = context.manualSignDataStore.data.first()
-
-        // 读取自定义时间段配置
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
         val periods = timePeriodSettings.getAllPeriods()
+        val baseSlots = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
+        val signMap = extractSignTimesMap(prefs, baseSlots)
+        updateRuntimeCache(LocalDate.now().toString(), signMap)
 
-        return periods.map { period ->
-            val completed = prefs[periodCompletedKey(period.stableId)] == 1
-            val signTime = prefs[periodTimeKey(period.stableId)]?.takeIf { it > 0 }
+        val resolved = CheckInRuleEngine.resolveTodaySlots(
+            config = ruleConfig,
+            configuredPeriods = periods,
+            completedSignTimesByStableId = signMap
+        )
 
+        return resolved.map { slot ->
             PeriodRecord(
-                periodStableId = period.stableId,
-                periodIndex = period.index,
-                periodName = period.name,
-                timeRange = period.getTimeRange(),
-                completed = completed,
-                signTime = signTime
+                periodStableId = slot.stableId,
+                periodIndex = slot.index,
+                periodName = slot.name,
+                timeRange = slot.effectiveTimeRange(),
+                completed = slot.completed,
+                signTime = slot.signTimeMillis,
+                baseTimeRange = slot.baseTimeRange(),
+                earliestAllowedSignMillis = slot.earliestAllowedSignMillis,
+                previousSignMillis = slot.previousSignMillis,
+                latestDeadlineMillis = slot.latestDeadlineMillis,
+                impossibleToday = slot.impossibleToday,
+                waitingPreviousName = slot.waitingPreviousSlotName,
+                baseStartHour = slot.baseStartHour,
+                baseStartMinute = slot.baseStartMinute
             )
         }
     }
 
-    /**
-     * 获取近 30 天纯本地打卡历史记录（含今日实时状态，按日期倒序）
-     */
     suspend fun getHistoryEntries(limit: Int = MAX_HISTORY_DAYS): List<DailyHistoryEntry> {
         checkAndResetIfNewDay()
         val todayStr = LocalDate.now().toString()
@@ -231,16 +342,18 @@ class ManualSignManager(private val context: Context) {
     }
 
     private suspend fun archiveCurrentSnapshot(dateStr: String) {
+        val ruleConfig = settingsRepository.getCheckInRuleConfigOnce()
         val periods = timePeriodSettings.getAllPeriods()
-        if (periods.isEmpty()) return
+        val baseSlots = CheckInRuleEngine.getBaseSlots(ruleConfig, periods)
+        if (baseSlots.isEmpty()) return
         val prefs = context.manualSignDataStore.data.first()
-        val items = periods.map { period ->
-            val completed = prefs[periodCompletedKey(period.stableId)] == 1
-            val signTime = prefs[periodTimeKey(period.stableId)]?.takeIf { it > 0 }
+        val items = baseSlots.map { slot ->
+            val completed = prefs[periodCompletedKey(slot.stableId)] == 1
+            val signTime = prefs[periodTimeKey(slot.stableId)]?.takeIf { it > 0L }
             PeriodHistoryItem(
-                periodStableId = period.stableId,
-                periodName = period.name,
-                timeRange = period.getTimeRange(),
+                periodStableId = slot.stableId,
+                periodName = slot.name,
+                timeRange = slot.baseTimeRange(),
                 completed = completed,
                 signTime = signTime
             )
@@ -256,9 +369,6 @@ class ManualSignManager(private val context: Context) {
         return runCatching { json.decodeFromString<List<DailyHistoryEntry>>(raw) }.getOrDefault(emptyList())
     }
 
-    /**
-     * 打卡记录
-     */
     data class SignRecord(
         val periodIndex: Int,
         val periodStableId: String,
@@ -266,16 +376,21 @@ class ManualSignManager(private val context: Context) {
         val totalCount: Int
     )
 
-    /**
-     * 时段记录
-     */
     data class PeriodRecord(
         val periodStableId: String,
         val periodIndex: Int,
         val periodName: String,
         val timeRange: String,
         val completed: Boolean,
-        val signTime: Long?
+        val signTime: Long?,
+        val baseTimeRange: String = timeRange,
+        val earliestAllowedSignMillis: Long? = null,
+        val previousSignMillis: Long? = null,
+        val latestDeadlineMillis: Long? = null,
+        val impossibleToday: Boolean = false,
+        val waitingPreviousName: String? = null,
+        val baseStartHour: Int = 0,
+        val baseStartMinute: Int = 0
     )
 
     @Serializable

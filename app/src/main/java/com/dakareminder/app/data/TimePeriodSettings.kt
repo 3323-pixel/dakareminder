@@ -238,12 +238,25 @@ class TimePeriodSettings(private val context: Context) {
      * 重置为默认配置
      */
     suspend fun resetToDefault() {
+        replaceAllPeriods(DEFAULT_PERIODS)
+        println("[TimePeriodSettings] 重置为默认配置")
+    }
+
+    /**
+     * 原子替换全部时间段配置（用于一键套用早/中/晚宽时段预设等场景）
+     */
+    suspend fun replaceAllPeriods(newPeriods: List<PeriodConfig>) {
+        val safeList = newPeriods.take(MAX_PERIODS)
+            .sortedWith(compareBy<PeriodConfig> { it.startHour }.thenBy { it.startMinute })
+            .mapIndexed { idx, p -> p.copy(index = idx) }
+        if (safeList.isEmpty()) return
+        clearAllPeriodKeys()
         context.dataStore.edit { prefs ->
-            prefs[PERIOD_COUNT] = DEFAULT_PERIODS.size
+            prefs[PERIOD_COUNT] = safeList.size
             prefs[PERIOD_IDS_MIGRATED] = true
         }
-        DEFAULT_PERIODS.forEach { savePeriod(it) }
-        println("[TimePeriodSettings] 重置为默认配置")
+        safeList.forEach { savePeriod(it) }
+        TimePeriodCache.update(safeList)
     }
 
     suspend fun getPeriodCount(): Int {

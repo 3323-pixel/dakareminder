@@ -1,34 +1,38 @@
 package com.dakareminder.app.ui.screen
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.dakareminder.app.data.ManualSignManager
-import java.time.LocalTime
+import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.util.CheckInRuleConfig
+import com.dakareminder.app.util.CheckInRuleEngine
+import com.dakareminder.app.util.CheckInRuleMode
 import com.dakareminder.app.util.TimePeriodUtils
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.random.Random
 
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
-import com.dakareminder.app.data.SettingsRepository
-
 /**
- * 今日打卡卡片（整合当前时段高亮 + 直达外部平台 + 验证码确认闭环）
+ * 今日打卡卡片（支持固定时段、早中晚+间隔、全天按次，含 4 小时冷却防误打提示与时间校准入口）
  */
 @Composable
 fun ManualSignSection(
@@ -37,9 +41,13 @@ fun ManualSignSection(
     onSignRequest: (Int) -> Unit,
     currentTime: LocalTime,
     signAppTarget: String = SettingsRepository.DEFAULT_SIGN_APP_PACKAGE,
-    onLaunchPlatform: (Int) -> Unit = {}
+    onLaunchPlatform: (Int) -> Unit = {},
+    ruleConfig: CheckInRuleConfig = CheckInRuleConfig(),
+    onCalibrateTime: (Int) -> Unit = {}
 ) {
     val targetCount = records.size
+    val isIntervalMode = ruleConfig.resolvedMode() != CheckInRuleMode.FIXED
+
     Card(
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -54,12 +62,21 @@ fun ManualSignSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "今日打卡",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "今日打卡",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (isIntervalMode) {
+                        Text(
+                            text = ruleConfig.summarySubtitle(),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Text(
                     text = "$totalCount / $targetCount",
                     fontSize = 22.sp,
@@ -77,8 +94,10 @@ fun ManualSignSection(
             records.forEach { record ->
                 ManualSignPeriodItem(
                     record = record,
+                    ruleConfig = ruleConfig,
                     onSign = { onSignRequest(record.periodIndex) },
                     onLaunchPlatform = { onLaunchPlatform(record.periodIndex) },
+                    onCalibrateTime = { onCalibrateTime(record.periodIndex) },
                     signAppTarget = signAppTarget,
                     currentTime = currentTime
                 )
@@ -90,14 +109,42 @@ fun ManualSignSection(
 @Composable
 fun ManualSignPeriodItem(
     record: ManualSignManager.PeriodRecord,
+    ruleConfig: CheckInRuleConfig = CheckInRuleConfig(),
     onSign: () -> Unit,
     onLaunchPlatform: () -> Unit = {},
+    onCalibrateTime: () -> Unit = {},
     signAppTarget: String = SettingsRepository.DEFAULT_SIGN_APP_PACKAGE,
     currentTime: LocalTime
 ) {
     val context = LocalContext.current
-    val isInPeriod = isInPeriodRange(currentTime, record)
-    val canConfirm = !isPastPeriod(currentTime, record)
+    val mode = ruleConfig.resolvedMode()
+    val minGapMinutes = ruleConfig.effectiveMinIntervalMinutes()
+    val nowMillis = remember(currentTime) {
+        LocalDateTime.of(LocalDate.now(), currentTime)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    val unlockAt = record.earliestAllowedSignMillis
+    val isCooldown = !record.completed && !record.impossibleToday &&
+        unlockAt != null && nowMillis < unlockAt
+    val isWaitingPrev = !record.completed && record.waitingPreviousName != null
+    val isWaitingPeriodStart = !record.completed && !isCooldown && !isWaitingPrev &&
+        mode == CheckInRuleMode.PERIOD_INTERVAL && record.periodIndex > 0 && minGapMinutes > 0 &&
+        currentTime.isBefore(LocalTime.of(record.baseStartHour, record.baseStartMinute))
+
+    val isPast = if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
+        false
+    } else {
+        isPastPeriod(currentTime, record)
+    }
+
+    val isInActiveWindow = !record.completed && !record.impossibleToday &&
+        !isCooldown && !isWaitingPrev && !isWaitingPeriodStart &&
+        isInPeriodRange(currentTime, record)
+
+    val canConfirmNow = !record.completed && !record.impossibleToday &&
+        !isCooldown && !isWaitingPrev && !isWaitingPeriodStart && !isPast
+
     val isManualOnly = SettingsRepository.isManualOnly(signAppTarget)
     val goButtonText = remember(signAppTarget) {
         when {
@@ -106,9 +153,14 @@ fun ManualSignPeriodItem(
             else -> "去${SettingsRepository.resolveShortPlatformName(context, signAppTarget)}"
         }
     }
+
     val actionText = when {
-        isInPeriod -> "确认已打"
-        canConfirm -> "提前确认"
+        record.impossibleToday -> "已跨今日"
+        isWaitingPrev -> "待上一项"
+        isCooldown -> "未满间隔"
+        isWaitingPeriodStart -> "${String.format("%02d:%02d", record.baseStartHour, record.baseStartMinute)}可打"
+        isInActiveWindow -> "确认已打"
+        canConfirmNow -> if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) "确认打卡" else "提前确认"
         else -> "已过时段"
     }
 
@@ -117,7 +169,9 @@ fun ManualSignPeriodItem(
         colors = CardDefaults.cardColors(
             containerColor = when {
                 record.completed -> MaterialTheme.colorScheme.primaryContainer
-                isInPeriod -> MaterialTheme.colorScheme.errorContainer
+                record.impossibleToday -> MaterialTheme.colorScheme.errorContainer
+                isCooldown -> MaterialTheme.colorScheme.tertiaryContainer
+                isInActiveWindow -> MaterialTheme.colorScheme.errorContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
             }
         )
@@ -134,6 +188,7 @@ fun ManualSignPeriodItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
@@ -145,13 +200,25 @@ fun ManualSignPeriodItem(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        if (isInPeriod && !record.completed) {
+                        if (isCooldown) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiary,
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = "${CheckInRuleEngine.formatMillisHm(unlockAt)} 解锁",
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onTertiary
+                                )
+                            }
+                        } else if (isInActiveWindow) {
                             Surface(
                                 color = MaterialTheme.colorScheme.error,
                                 shape = RoundedCornerShape(4.dp)
                             ) {
                                 Text(
-                                    text = "当前时段",
+                                    text = if (mode == CheckInRuleMode.FIXED) "当前时段" else "当前可打",
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onError
@@ -160,21 +227,61 @@ fun ManualSignPeriodItem(
                         }
                     }
 
+                    val subLine = when {
+                        record.impossibleToday -> {
+                            "距上次打卡满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}已跨过今日24:00（若实际打卡更早请点上一条「校准时间」）"
+                        }
+                        isCooldown -> {
+                            val remainMin = ((unlockAt - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                            val prevStr = record.previousSignMillis?.let { " · 上次 ${formatTime(it)}" }.orEmpty()
+                            "还差 ${CheckInRuleEngine.formatDurationShort(remainMin)} 满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}$prevStr"
+                        }
+                        isWaitingPrev -> {
+                            "请先完成「${record.waitingPreviousName}」 · 参考时段 ${record.baseTimeRange}"
+                        }
+                        isWaitingPeriodStart -> {
+                            "间隔已满 · 到 ${String.format("%02d:%02d", record.baseStartHour, record.baseStartMinute)} 进入${record.periodName}即可打卡"
+                        }
+                        mode == CheckInRuleMode.FLEXIBLE_QUOTA -> {
+                            "有效窗口：${record.timeRange}"
+                        }
+                        record.timeRange != record.baseTimeRange && !record.completed -> {
+                            "今日可打：${record.timeRange}（原定 ${record.baseTimeRange}）"
+                        }
+                        else -> record.timeRange
+                    }
+
                     Text(
-                        text = record.timeRange,
+                        text = subLine,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (record.completed && record.signTime != null) {
-                        Text(
-                            text = "已于 ${formatTime(record.signTime)} 确认",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "已于 ${formatTime(record.signTime)} 确认",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (mode != CheckInRuleMode.FIXED) {
+                                TextButton(
+                                    onClick = onCalibrateTime,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(24.dp)
+                                ) {
+                                    Text("校准时间", fontSize = 11.sp)
+                                }
+                            }
+                        }
                     }
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 if (record.completed) {
                     Icon(
@@ -183,21 +290,32 @@ fun ManualSignPeriodItem(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(30.dp)
                     )
-                } else if (!isInPeriod || isManualOnly) {
+                } else if (!isInActiveWindow || isManualOnly) {
+                    // 冷却中 / 等待中同样保持按钮可点，点按会给出清晰说明或一键校准上次打卡时间
+                    val clickableForHint = canConfirmNow || isCooldown || isWaitingPrev || isWaitingPeriodStart || record.impossibleToday
                     Button(
                         onClick = onSign,
-                        enabled = canConfirm,
+                        enabled = clickableForHint,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
+                            containerColor = if (canConfirmNow) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            contentColor = if (canConfirmNow) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
                             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     ) {
-                        Text(text = actionText, fontSize = 13.sp)
+                        Text(text = actionText, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
 
-            if (isInPeriod && !record.completed && !isManualOnly) {
+            if (isInActiveWindow && !record.completed && !isManualOnly) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -210,7 +328,7 @@ fun ManualSignPeriodItem(
                     }
                     Button(
                         onClick = onSign,
-                        enabled = canConfirm,
+                        enabled = canConfirmNow,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(text = actionText, fontSize = 13.sp, maxLines = 1)
@@ -221,9 +339,6 @@ fun ManualSignPeriodItem(
     }
 }
 
-/**
- * 判断当前时间是否在时段范围内
- */
 private fun isInPeriodRange(currentTime: LocalTime, record: ManualSignManager.PeriodRecord): Boolean {
     return TimePeriodUtils.isInTimeRange(currentTime, record.timeRange)
 }
@@ -234,16 +349,13 @@ private fun isPastPeriod(currentTime: LocalTime, record: ManualSignManager.Perio
     if (parts.size != 2) return false
     val hour = parts[0].toIntOrNull() ?: return false
     val minute = parts[1].toIntOrNull() ?: return false
-    val endTime = LocalTime.of(hour, minute)
+    val endTime = LocalTime.of(hour, minute, 59)
     return currentTime.isAfter(endTime)
 }
 
-/**
- * 格式化时间
- */
 private fun formatTime(timestamp: Long): String {
-    val time = java.time.Instant.ofEpochMilli(timestamp)
-        .atZone(java.time.ZoneId.systemDefault())
+    val time = Instant.ofEpochMilli(timestamp)
+        .atZone(ZoneId.systemDefault())
         .toLocalTime()
     return time.format(DateTimeFormatter.ofPattern("HH:mm"))
 }
@@ -260,14 +372,16 @@ internal fun generateCaptchaPair(random: Random = Random): Pair<Int, Int> =
     CAPTCHA_PAIRS_SUM_AT_MOST_TEN[random.nextInt(CAPTCHA_PAIRS_SUM_AT_MOST_TEN.size)]
 
 /**
- * 验证码对话框（总和严格 <= 10，支持打卡确认与关键开关防误触）
+ * 验证码对话框（总和严格 <= 10；间隔模式下支持选填实际官方平台打卡时间，精准起算 4 小时间隔）
  */
 @Composable
 fun CaptchaDialog(
     periodName: String = "",
-    onConfirm: (Int) -> Unit,
+    onConfirm: (Int) -> Unit = {},
+    onConfirmWithTime: ((Int, Long?) -> Unit)? = null,
     onDismiss: () -> Unit,
     isSubmitting: Boolean = false,
+    enableActualTimePicker: Boolean = false,
     title: String = "打卡验证",
     subtitle: String = if (periodName.isBlank()) "请完成以下计算题以确认打卡" else "请完成以下计算题以确认「$periodName」打卡",
     confirmButtonText: String = "确认打卡"
@@ -277,6 +391,14 @@ fun CaptchaDialog(
 
     var userAnswer by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
+    var timeError by remember { mutableStateOf<String?>(null) }
+
+    // 实际打卡时间选择：0=刚刚, 5=5分前, 10=10分前, 20=20分前, -1=自定义HH:mm
+    var selectedAgoMinutes by remember { mutableIntStateOf(0) }
+    val initNow = remember { LocalTime.now() }
+    var customHour by remember { mutableStateOf(String.format("%02d", initNow.hour)) }
+    var customMin by remember { mutableStateOf(String.format("%02d", initNow.minute)) }
+
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -288,15 +410,15 @@ fun CaptchaDialog(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(12.dp),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = title,
@@ -306,9 +428,77 @@ fun CaptchaDialog(
 
                 Text(
                     text = subtitle,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (enableActualTimePicker) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "在官方平台实际打卡时间（用于起算下次间隔）：",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(0 to "刚刚", 5 to "5分前", 10 to "10分前", -1 to "自定义").forEach { (mins, label) ->
+                                FilterChip(
+                                    selected = selectedAgoMinutes == mins,
+                                    onClick = {
+                                        selectedAgoMinutes = mins
+                                        timeError = null
+                                    },
+                                    label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (selectedAgoMinutes == -1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                OutlinedTextField(
+                                    value = customHour,
+                                    onValueChange = {
+                                        customHour = it.filter(Char::isDigit).take(2)
+                                        timeError = null
+                                    },
+                                    label = { Text("时(0-23)", fontSize = 11.sp) },
+                                    modifier = Modifier.width(92.dp),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                )
+                                Text(" : ", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp))
+                                OutlinedTextField(
+                                    value = customMin,
+                                    onValueChange = {
+                                        customMin = it.filter(Char::isDigit).take(2)
+                                        timeError = null
+                                    },
+                                    label = { Text("分(0-59)", fontSize = 11.sp) },
+                                    modifier = Modifier.width(92.dp),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                )
+                            }
+                        }
+                        if (timeError != null) {
+                            Text(
+                                text = timeError!!,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
 
                 Card(
                     colors = CardDefaults.cardColors(
@@ -317,8 +507,8 @@ fun CaptchaDialog(
                 ) {
                     Text(
                         text = "$num1 + $num2 = ?",
-                        modifier = Modifier.padding(24.dp),
-                        fontSize = 32.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -330,7 +520,7 @@ fun CaptchaDialog(
                         userAnswer = raw.filter { it.isDigit() }.take(2)
                         showError = false
                     },
-                    label = { Text("请输入答案") },
+                    label = { Text("请输入计算结果") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
@@ -361,11 +551,40 @@ fun CaptchaDialog(
                     Button(
                         onClick = {
                             val answer = userAnswer.toIntOrNull()
-                            if (answer == correctAnswer) {
-                                onConfirm(correctAnswer)
-                            } else {
+                            if (answer != correctAnswer) {
                                 showError = true
                                 userAnswer = ""
+                                return@Button
+                            }
+
+                            var customTs: Long? = null
+                            if (enableActualTimePicker) {
+                                if (selectedAgoMinutes > 0) {
+                                    val candidate = System.currentTimeMillis() - selectedAgoMinutes * 60_000L
+                                    val startOfToday = LocalDateTime.of(LocalDate.now(), LocalTime.MIN)
+                                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                    customTs = candidate.coerceAtLeast(startOfToday)
+                                } else if (selectedAgoMinutes == -1) {
+                                    val h = customHour.toIntOrNull()
+                                    val m = customMin.toIntOrNull()
+                                    if (h == null || m == null || h !in 0..23 || m !in 0..59) {
+                                        timeError = "请输入有效的时(0-23)和分(0-59)"
+                                        return@Button
+                                    }
+                                    val dt = LocalDateTime.of(LocalDate.now(), LocalTime.of(h, m))
+                                    val candidate = dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                    if (candidate > System.currentTimeMillis() + 60_000L) {
+                                        timeError = "实际打卡时间不能晚于当前时间"
+                                        return@Button
+                                    }
+                                    customTs = candidate
+                                }
+                            }
+
+                            if (onConfirmWithTime != null) {
+                                onConfirmWithTime(correctAnswer, customTs)
+                            } else {
+                                onConfirm(correctAnswer)
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -377,4 +596,90 @@ fun CaptchaDialog(
             }
         }
     }
+}
+
+/**
+ * 校准已完成打卡项的实际打卡时间弹窗
+ */
+@Composable
+fun CalibrateSignTimeDialog(
+    record: ManualSignManager.PeriodRecord,
+    onConfirm: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val initialLocal = remember(record.signTime) {
+        val ts = record.signTime ?: System.currentTimeMillis()
+        Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalTime()
+    }
+    var hourText by remember(record.signTime) { mutableStateOf(String.format("%02d", initialLocal.hour)) }
+    var minText by remember(record.signTime) { mutableStateOf(String.format("%02d", initialLocal.minute)) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("校准「${record.periodName}」实际打卡时间") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "请填写您在官方平台（如移矫通）实际完成刷脸打卡的时间，系统将据此重新计算后续 4 小时间隔与精确闹钟：",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    OutlinedTextField(
+                        value = hourText,
+                        onValueChange = {
+                            hourText = it.filter(Char::isDigit).take(2)
+                            localError = null
+                        },
+                        label = { Text("时(0-23)") },
+                        modifier = Modifier.width(100.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    Text(" : ", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
+                    OutlinedTextField(
+                        value = minText,
+                        onValueChange = {
+                            minText = it.filter(Char::isDigit).take(2)
+                            localError = null
+                        },
+                        label = { Text("分(0-59)") },
+                        modifier = Modifier.width(100.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
+                if (localError != null) {
+                    Text(text = localError!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val h = hourText.toIntOrNull()
+                val m = minText.toIntOrNull()
+                if (h == null || m == null || h !in 0..23 || m !in 0..59) {
+                    localError = "请输入有效的时(0-23)和分(0-59)"
+                    return@Button
+                }
+                val ts = LocalDateTime.of(LocalDate.now(), LocalTime.of(h, m))
+                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (ts > System.currentTimeMillis() + 60_000L) {
+                    localError = "不能设置晚于当前的时间"
+                    return@Button
+                }
+                onConfirm(ts)
+            }) {
+                Text("保存校准")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }

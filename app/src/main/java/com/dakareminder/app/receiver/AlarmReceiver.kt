@@ -102,6 +102,28 @@ class AlarmReceiver : BroadcastReceiver() {
         println("[AlarmReceiver] records=${records.map { "${it.periodIndex}:${it.completed}" }}")
         println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
         if (!isPeriodCompleted) {
+            val nowMillis = System.currentTimeMillis()
+            val unlockAt = targetPeriod?.earliestAllowedSignMillis
+            if (unlockAt != null && nowMillis < unlockAt) {
+                val unlockText = com.dakareminder.app.util.CheckInRuleEngine.formatMillisHm(unlockAt)
+                DiagnosticsStore.recordAlarmDecision("未满间隔冷却中，已顺延至 $unlockText")
+                ExactAlarmScheduler.scheduleAllAlarms(context)
+                return
+            }
+            if (targetPeriod?.impossibleToday == true) {
+                DiagnosticsStore.recordAlarmDecision("距上次打卡满规定间隔已跨过今日零点 -> 跳过")
+                return
+            }
+            if (targetPeriod?.waitingPreviousSlotName != null) {
+                DiagnosticsStore.recordAlarmDecision("等待前序「${targetPeriod.waitingPreviousSlotName}」完成后动态顺延 -> 跳过")
+                return
+            }
+            if (targetPeriod != null && targetPeriod.exactStartTriggerMillis > nowMillis + 15_000L) {
+                val startText = com.dakareminder.app.util.CheckInRuleEngine.formatMillisHm(targetPeriod.exactStartTriggerMillis)
+                DiagnosticsStore.recordAlarmDecision("尚未到达生效起点 $startText -> 重新对齐闹钟")
+                ExactAlarmScheduler.scheduleAllAlarms(context)
+                return
+            }
             val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
             if (!decision.shouldNotify) {
                 DiagnosticsStore.recordAlarmDecision(decision.reason)
@@ -111,7 +133,15 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             println("[AlarmReceiver] 需要提醒！触发闹钟服务")
             DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
-            AlarmService.startAlarm(context, periodIndex = periodIndex)
+            val ruleCfg = SettingsCache.getCheckInRuleConfig()
+            val msg = if (targetPeriod != null && ruleCfg.effectiveMinIntervalMinutes() > 0 && periodIndex > 0) {
+                "「${targetPeriod.name}」间隔已满足，请前往官方平台打卡并回本应用确认"
+            } else if (targetPeriod != null) {
+                "请及时完成「${targetPeriod.name}」并回本应用验证确认"
+            } else {
+                "请及时完成今日打卡"
+            }
+            AlarmService.startAlarm(context, message = msg, periodIndex = periodIndex)
             ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
             ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         } else {

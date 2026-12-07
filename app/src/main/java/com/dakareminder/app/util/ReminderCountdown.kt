@@ -13,21 +13,29 @@ object ReminderCountdown {
         periods: List<SignChecker.TimePeriod>,
         checkIntervalMinutes: Int
     ): String {
-        if (signCount >= allCount) {
+        if (signCount >= allCount && allCount > 0) {
             return "已完成"
         }
 
-        val currentPeriod = findActivePeriodByMinutes(currentTime, periods)
+        val uncompletedPeriods = periods.filterIndexed { _, p -> !completed.getOrElse(p.signIndex) { false } && !p.impossibleToday }
+        if (uncompletedPeriods.isEmpty()) {
+            return "今日无可排提醒"
+        }
+
+        val currentPeriod = findActivePeriodByMinutes(currentTime, uncompletedPeriods)
         return if (currentPeriod != null) {
-            if (!completed.getOrElse(currentPeriod.signIndex) { false }) {
-                val duration = getNextCheckDuration(currentTime, checkIntervalMinutes)
-                formatCountdown(duration, "后检查", "即将检查")
-            } else {
-                val nextPeriod = findNextPeriodByTime(currentTime, periods)
-                formatStartCountdown(currentTime, nextPeriod)
-            }
+            val duration = getNextCheckDuration(currentTime, checkIntervalMinutes)
+            formatCountdown(duration, "后检查", "即将检查")
         } else {
-            val nextPeriod = findNextPeriodByTime(currentTime, periods)
+            val nextPeriod = findNextPeriodByTime(currentTime, uncompletedPeriods)
+            if (nextPeriod != null && nextPeriod.earliestAllowedSignMillis != null) {
+                val nowMillis = java.time.LocalDateTime.of(java.time.LocalDate.now(), currentTime)
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (nowMillis < nextPeriod.earliestAllowedSignMillis) {
+                    val dur = Duration.ofMillis(nextPeriod.earliestAllowedSignMillis - nowMillis)
+                    return formatCountdown(dur, "后满间隔可打", "即将满间隔")
+                }
+            }
             formatStartCountdown(currentTime, nextPeriod)
         }
     }

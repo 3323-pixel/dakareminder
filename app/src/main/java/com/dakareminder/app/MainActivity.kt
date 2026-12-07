@@ -58,6 +58,7 @@ import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.KeepAliveService
 import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.service.DakaWorkerScheduler
+import com.dakareminder.app.ui.screen.CalibrateSignTimeDialog
 import com.dakareminder.app.ui.screen.CaptchaDialog
 import com.dakareminder.app.ui.screen.DiagnosticsCard
 import com.dakareminder.app.ui.screen.EditPeriodDialog
@@ -67,6 +68,8 @@ import com.dakareminder.app.ui.theme.DakaTheme
 import com.dakareminder.app.update.AppUpdateManager
 import com.dakareminder.app.update.UpdatePhase
 import com.dakareminder.app.viewmodel.DakaViewModel
+import com.dakareminder.app.util.CheckInRuleEngine
+import com.dakareminder.app.util.CheckInRuleMode
 import com.dakareminder.app.util.ExactAlarmScheduler
 import com.dakareminder.app.util.DiagnosticsStore
 import com.dakareminder.app.util.ReminderCapability
@@ -155,6 +158,26 @@ class MainActivity : ComponentActivity() {
                 var externalLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastLaunch) }
 
                 fun launchSelectedPlatform(periodIndex: Int) {
+                    if (uiState.checkInRuleConfig.resolvedMode() != CheckInRuleMode.FIXED) {
+                        val rec = uiState.manualSignRecords.firstOrNull { it.periodIndex == periodIndex }
+                        val nowMs = System.currentTimeMillis()
+                        if (rec != null && !rec.completed) {
+                            val unlockAt = rec.earliestAllowedSignMillis
+                            if ((unlockAt != null && nowMs < unlockAt) || rec.waitingPreviousName != null || rec.impossibleToday) {
+                                viewModel.requestManualSign(periodIndex)
+                                return
+                            }
+                            if (uiState.checkInRuleConfig.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL &&
+                                periodIndex > 0 && uiState.checkInRuleConfig.effectiveMinIntervalMinutes() > 0
+                            ) {
+                                val baseStart = LocalTime.of(rec.baseStartHour, rec.baseStartMinute)
+                                if (LocalTime.now().isBefore(baseStart)) {
+                                    viewModel.requestManualSign(periodIndex)
+                                    return
+                                }
+                            }
+                        }
+                    }
                     val target = uiState.signAppTarget
                     if (SettingsRepository.isManualOnly(target)) {
                         SignPlatformLaunchTracker.record(periodIndex, "官方平台")
@@ -272,11 +295,19 @@ class MainActivity : ComponentActivity() {
 
                 // 验证码对话框
                 if (uiState.showCaptcha && uiState.captchaPeriodIndex >= 0) {
+                    val resolvedName = uiState.manualSignRecords
+                        .firstOrNull { it.periodIndex == uiState.captchaPeriodIndex }?.periodName
+                        ?: uiState.timePeriods.firstOrNull { it.index == uiState.captchaPeriodIndex }?.name
+                        ?: ""
+                    val isIntervalMode = uiState.checkInRuleConfig.resolvedMode() != CheckInRuleMode.FIXED
                     CaptchaDialog(
-                        periodName = uiState.timePeriods
-                            .firstOrNull { it.index == uiState.captchaPeriodIndex }?.name ?: "",
+                        periodName = resolvedName,
+                        enableActualTimePicker = isIntervalMode,
                         onConfirm = {
                             viewModel.confirmManualSign(uiState.captchaPeriodIndex)
+                        },
+                        onConfirmWithTime = { _, customTs ->
+                            viewModel.confirmManualSign(uiState.captchaPeriodIndex, customTs)
                         },
                         onDismiss = { viewModel.cancelCaptcha() },
                         isSubmitting = uiState.isSubmittingSign
@@ -288,10 +319,19 @@ class MainActivity : ComponentActivity() {
                     val idx = uiState.preSignPeriodIndex
                     val target = uiState.signAppTarget
                     val isManualOnly = SettingsRepository.isManualOnly(target)
+                    val isIntervalMode = uiState.checkInRuleConfig.resolvedMode() != CheckInRuleMode.FIXED
                     AlertDialog(
                         onDismissRequest = { viewModel.cancelPreSign() },
                         title = { Text("温馨提示") },
-                        text = { Text("确认已经去当地官方平台完成真实打卡了吗？") },
+                        text = {
+                            Text(
+                                if (isIntervalMode) {
+                                    "确认已经去当地官方平台完成真实打卡了吗？\n（下一步可选填实际刷脸时间，系统将据此精准起算下次间隔）"
+                                } else {
+                                    "确认已经去当地官方平台完成真实打卡了吗？"
+                                }
+                            )
+                        },
                         confirmButton = {
                             Button(onClick = { viewModel.confirmPreSign() }) {
                                 Text("已经打卡")
@@ -312,6 +352,60 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    )
+                }
+
+                // 未满最短间隔防误打拦截弹窗
+                uiState.cooldownGuardInfo?.let { info ->
+                    val gapText = CheckInRuleEngine.formatDurationShort(info.requiredMinutes)
+                    val prevTimeText = CheckInRuleEngine.formatMillisHm(info.previousSignMillis)
+                    val unlockTimeText = CheckInRuleEngine.formatMillisHm(info.unlockAtMillis)
+                    val remainMinutes = ((info.unlockAtMillis - System.currentTimeMillis() + 59_999L) / 60_000L)
+                        .coerceAtLeast(1L).toInt()
+                    val remainText = CheckInRuleEngine.formatDurationShort(remainMinutes)
+                    AlertDialog(
+                        onDismissRequest = { viewModel.dismissCooldownGuard() },
+                        title = { Text("未满 $gapText 间隔，请勿早打") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "上次打卡记录：$prevTimeText\n「${info.slotName}」最早可打：$unlockTimeText（还需约 $remainText）",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "未满规定间隔提前在官方平台打卡可能被判定无效。系统将在 $unlockTimeText 准时响铃提醒您。",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "💡 若上次在官方平台实际刷脸时间比 $prevTimeText 更早，可点下方「校准上次时间」修正。",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = { viewModel.dismissCooldownGuard() }) {
+                                Text("知道了，到点提醒我")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.openCalibrateSignTime(info.previousSlotIndex) }) {
+                                Text("校准上次时间")
+                            }
+                        }
+                    )
+                }
+
+                // 校准已完成打卡时间弹窗
+                uiState.calibratingRecord?.let { rec ->
+                    CalibrateSignTimeDialog(
+                        record = rec,
+                        onConfirm = { newMillis ->
+                            viewModel.confirmCalibrateSignTime(rec.periodIndex, newMillis)
+                        },
+                        onDismiss = { viewModel.dismissCalibrateSignTime() }
                     )
                 }
 
@@ -599,7 +693,12 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 com.dakareminder.app.data.TimePeriodSettings.DEFAULT_PERIODS
                             }
-                            val allCompletedToday = displayPeriods.isNotEmpty() && manualCompletedCount >= displayPeriods.size
+                            val totalTargetCount = if (uiState.manualSignRecords.isNotEmpty()) {
+                                uiState.manualSignRecords.size
+                            } else {
+                                CheckInRuleEngine.getBaseSlots(uiState.checkInRuleConfig, displayPeriods).size
+                            }
+                            val allCompletedToday = totalTargetCount > 0 && manualCompletedCount >= totalTargetCount
                             var currentTime by remember { mutableStateOf(LocalTime.now()) }
                             var currentDayStr by remember { mutableStateOf(LocalDate.now().toString()) }
 
@@ -671,25 +770,38 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         if (!allCompletedToday) {
-                                            val effectivePeriods = displayPeriods.map { config ->
-                                                SignChecker.TimePeriod(
-                                                    stableId = config.stableId,
-                                                    name = config.name,
-                                                    startHour = config.startHour,
-                                                    startMinute = config.startMinute,
-                                                    endHour = config.endHour,
-                                                    endMinute = config.endMinute,
-                                                    signIndex = config.index
-                                                )
-                                            }
-                                            val maxIndex = effectivePeriods.maxOfOrNull { it.signIndex } ?: 0
+                                            val signMap = uiState.manualSignRecords
+                                                .filter { it.completed && it.signTime != null }
+                                                .associate { it.periodStableId to it.signTime!! }
+                                            val resolvedSlots = CheckInRuleEngine.resolveTodaySlots(
+                                                config = uiState.checkInRuleConfig,
+                                                configuredPeriods = displayPeriods,
+                                                completedSignTimesByStableId = signMap,
+                                                today = LocalDate.now(),
+                                                nowMillis = System.currentTimeMillis()
+                                            )
+                                            val effectivePeriods = resolvedSlots
+                                                .filter { !it.impossibleToday }
+                                                .map { slot ->
+                                                    SignChecker.TimePeriod(
+                                                        stableId = slot.stableId,
+                                                        name = slot.name,
+                                                        startHour = slot.effectiveStartHour,
+                                                        startMinute = slot.effectiveStartMinute,
+                                                        endHour = slot.effectiveEndHour,
+                                                        endMinute = slot.effectiveEndMinute,
+                                                        signIndex = slot.index,
+                                                        earliestAllowedSignMillis = slot.earliestAllowedSignMillis
+                                                    )
+                                                }
+                                            val maxIndex = (effectivePeriods.maxOfOrNull { it.signIndex } ?: 0).coerceAtLeast(0)
                                             val completedFlags = BooleanArray(maxIndex + 1) { idx ->
                                                 uiState.manualSignRecords
                                                     .firstOrNull { it.periodIndex == idx }?.completed == true
                                             }
                                             val nextReminderTime = ReminderCountdown.calculateNextReminderText(
                                                 currentTime = currentTime,
-                                                allCount = effectivePeriods.size,
+                                                allCount = totalTargetCount,
                                                 signCount = manualCompletedCount,
                                                 completed = completedFlags,
                                                 periods = effectivePeriods,
@@ -752,7 +864,10 @@ class MainActivity : ComponentActivity() {
                                     (System.currentTimeMillis() - retCtx.launchedAtMillis) <= 600_000L &&
                                     uiState.manualSignRecords.firstOrNull { it.periodIndex == retCtx.periodIndex }?.completed != true
                                 ) {
-                                    val periodName = displayPeriods.firstOrNull { it.index == retCtx.periodIndex }?.name ?: "当前时段"
+                                    val periodName = uiState.manualSignRecords
+                                        .firstOrNull { it.periodIndex == retCtx.periodIndex }?.periodName
+                                        ?: displayPeriods.firstOrNull { it.index == retCtx.periodIndex }?.name
+                                        ?: "当前时段"
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                                         modifier = Modifier.fillMaxWidth()
@@ -867,14 +982,18 @@ class MainActivity : ComponentActivity() {
                                                 modifier = Modifier.size(28.dp)
                                             )
                                             Column {
+                                                val tomorrowFirstStart = CheckInRuleEngine.getBaseSlots(uiState.checkInRuleConfig, displayPeriods)
+                                                    .firstOrNull()
+                                                    ?.let { String.format("%02d:%02d", it.baseStartHour, it.baseStartMinute) }
+                                                    ?: displayPeriods.first().getStartTime()
                                                 Text(
-                                                    "今日 $manualCompletedCount/${displayPeriods.size} 时段已全部确认",
+                                                    "今日 $manualCompletedCount/$totalTargetCount 次打卡已全部确认",
                                                     fontSize = 15.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
                                                 Text(
-                                                    "明日 ${displayPeriods.first().getStartTime()} 继续准时守护，放心休息",
+                                                    "明日 $tomorrowFirstStart 继续准时守护，放心休息",
                                                     fontSize = 12.sp,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
@@ -889,11 +1008,15 @@ class MainActivity : ComponentActivity() {
                                     totalCount = manualCompletedCount,
                                     currentTime = currentTime,
                                     signAppTarget = uiState.signAppTarget,
+                                    ruleConfig = uiState.checkInRuleConfig,
                                     onSignRequest = { periodIndex ->
                                         viewModel.requestManualSign(periodIndex)
                                     },
                                     onLaunchPlatform = { periodIndex ->
                                         launchSelectedPlatform(periodIndex)
+                                    },
+                                    onCalibrateTime = { periodIndex ->
+                                        viewModel.openCalibrateSignTime(periodIndex)
                                     }
                                 )
 
@@ -1038,6 +1161,13 @@ class MainActivity : ComponentActivity() {
                             checkIntervalMinutes = uiState.checkIntervalMinutes,
                             onSaveCheckIntervalMinutes = { minutes ->
                                 viewModel.saveCheckIntervalMinutes(minutes)
+                            },
+                            checkInRuleConfig = uiState.checkInRuleConfig,
+                            onSaveCheckInRuleConfig = { cfg, autoWide ->
+                                viewModel.saveCheckInRuleConfig(cfg, autoWide)
+                            },
+                            onApplyWidePeriodsPreset = {
+                                viewModel.applyWideThreePeriodsPreset()
                             },
                             timePeriods = uiState.timePeriods,
                             onEditPeriod = { period ->

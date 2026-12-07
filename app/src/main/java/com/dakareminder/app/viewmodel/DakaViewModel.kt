@@ -101,6 +101,13 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.checkInRuleConfig.collect { cfg ->
                 SettingsCache.updateCheckInRuleConfig(cfg)
+                if (cfg.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL) {
+                    val current = timePeriodSettings.getAllPeriods()
+                    if (current == CheckInRuleConfig.LEGACY_V113_WIDE_THREE_PERIODS) {
+                        timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+                        loadTimePeriods()
+                    }
+                }
                 _uiState.update { it.copy(checkInRuleConfig = cfg) }
                 loadManualSignRecords()
             }
@@ -112,7 +119,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
             val clean = newConfig.sanitized()
             if (autoWidePeriodsIfDefault && clean.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL) {
                 val current = timePeriodSettings.getAllPeriods()
-                if (current == TimePeriodSettings.DEFAULT_PERIODS) {
+                if (CheckInRuleConfig.isDefaultOrLegacyWidePeriods(current)) {
                     timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
                     loadTimePeriods()
                 }
@@ -416,7 +423,7 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is CheckInRuleEngine.SignEligibility.PastWindow -> {
                     _uiState.update {
-                        it.copy(errorMessage = "「${eligibility.periodName}」打卡时段已结束（${eligibility.rangeText}）")
+                        it.copy(errorMessage = "「${eligibility.periodName}」已超过最晚极限时间（有效时段 ${eligibility.rangeText}），本次已无法打卡")
                     }
                 }
                 is CheckInRuleEngine.SignEligibility.ImpossibleToday -> {

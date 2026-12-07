@@ -47,6 +47,23 @@ fun ManualSignSection(
 ) {
     val targetCount = records.size
     val isIntervalMode = ruleConfig.resolvedMode() != CheckInRuleMode.FIXED
+    val nowMillis = remember(currentTime) {
+        LocalDateTime.of(LocalDate.now(), currentTime)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+    val maxAchievableCount = remember(records, nowMillis, isIntervalMode) {
+        if (!isIntervalMode) {
+            targetCount
+        } else {
+            records.count { r ->
+                r.completed || (
+                    !r.impossibleToday &&
+                        !r.missedWindow &&
+                        (r.latestDeadlineMillis == null || nowMillis < r.latestDeadlineMillis)
+                    )
+            }
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth()
@@ -89,11 +106,61 @@ fun ManualSignSection(
                 )
             }
 
+            // 极限时间全局状态条：展示下一档生死极限点，或提示已超时无法打满全部次数
+            if (isIntervalMode && targetCount > 0 && totalCount < targetCount) {
+                if (maxAchievableCount < targetCount) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val warnMsg = if (maxAchievableCount > totalCount) {
+                            "⚠️ 已超过前序最晚极限时间，今日已无法打满 ${targetCount} 次（最多可完成 ${maxAchievableCount}/${targetCount} 次），请务必守住剩余极限时间！"
+                        } else {
+                            "⚠️ 今日所有可打卡极限时间均已过（今日完成 ${totalCount}/${targetCount} 次），明日将恢复正常提醒。"
+                        }
+                        Text(
+                            text = warnMsg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                } else {
+                    val nextRec = records.firstOrNull { !it.completed && !it.impossibleToday && !it.missedWindow }
+                    val survMs = nextRec?.survivalDeadlineMillis
+                    if (nextRec != null && survMs != null && survMs > nowMillis) {
+                        val limitHm = CheckInRuleEngine.formatSurvivalDeadlineHm(survMs)
+                        val remainMins = ((survMs - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                        val isUrgent = remainMins <= 30
+                        Surface(
+                            color = if (isUrgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isUrgent) {
+                                    "🚨 紧急：「${nextRec.periodName}」最晚极限 $limitHm（仅剩 ${CheckInRuleEngine.formatDurationShort(remainMins)}，超时今日无法打满 ${targetCount} 次）"
+                                } else {
+                                    "⏱ 「${nextRec.periodName}」最晚极限 $limitHm（距极限还剩 ${CheckInRuleEngine.formatDurationShort(remainMins)}，超过 $limitHm 今日无法打满 ${targetCount} 次）"
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                fontSize = 11.sp,
+                                fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isUrgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider()
 
             records.forEach { record ->
                 ManualSignPeriodItem(
                     record = record,
+                    totalTargetCount = targetCount,
                     ruleConfig = ruleConfig,
                     onSign = { onSignRequest(record.periodIndex) },
                     onLaunchPlatform = { onLaunchPlatform(record.periodIndex) },
@@ -109,6 +176,7 @@ fun ManualSignSection(
 @Composable
 fun ManualSignPeriodItem(
     record: ManualSignManager.PeriodRecord,
+    totalTargetCount: Int = 3,
     ruleConfig: CheckInRuleConfig = CheckInRuleConfig(),
     onSign: () -> Unit,
     onLaunchPlatform: () -> Unit = {},
@@ -124,23 +192,30 @@ fun ManualSignPeriodItem(
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 
+    val isPast = if (mode == CheckInRuleMode.FIXED) {
+        isPastPeriod(currentTime, record)
+    } else {
+        !record.completed && !record.impossibleToday &&
+            (record.missedWindow || (record.latestDeadlineMillis != null && nowMillis >= record.latestDeadlineMillis))
+    }
+
     val unlockAt = record.earliestAllowedSignMillis
-    val isCooldown = !record.completed && !record.impossibleToday &&
+    val isCooldown = !record.completed && !record.impossibleToday && !isPast &&
         unlockAt != null && nowMillis < unlockAt
-    val isWaitingPrev = !record.completed && record.waitingPreviousName != null
-    val isWaitingPeriodStart = !record.completed && !isCooldown && !isWaitingPrev &&
+    val isWaitingPrev = !record.completed && !record.impossibleToday && !isPast && record.waitingPreviousName != null
+    val isWaitingPeriodStart = !record.completed && !isCooldown && !isWaitingPrev && !isPast &&
         mode == CheckInRuleMode.PERIOD_INTERVAL && record.periodIndex > 0 && minGapMinutes > 0 &&
         currentTime.isBefore(LocalTime.of(record.baseStartHour, record.baseStartMinute))
 
-    val isPast = if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
-        false
-    } else {
-        isPastPeriod(currentTime, record)
-    }
-
     val isInActiveWindow = !record.completed && !record.impossibleToday &&
-        !isCooldown && !isWaitingPrev && !isWaitingPeriodStart &&
-        isInPeriodRange(currentTime, record)
+        !isCooldown && !isWaitingPrev && !isWaitingPeriodStart && !isPast && (
+            if (mode == CheckInRuleMode.FIXED) {
+                isInPeriodRange(currentTime, record)
+            } else {
+                val endMs = record.latestDeadlineMillis ?: Long.MAX_VALUE
+                nowMillis >= record.exactStartTriggerMillis && nowMillis < endMs
+            }
+        )
 
     val canConfirmNow = !record.completed && !record.impossibleToday &&
         !isCooldown && !isWaitingPrev && !isWaitingPeriodStart && !isPast
@@ -213,12 +288,22 @@ fun ManualSignPeriodItem(
                                 )
                             }
                         } else if (isInActiveWindow) {
+                            val survMs = record.survivalDeadlineMillis
+                            val remainToLimitMin = if (mode != CheckInRuleMode.FIXED && survMs != null && survMs > nowMillis) {
+                                ((survMs - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                            } else null
+                            val badgeText = when {
+                                mode == CheckInRuleMode.FIXED -> "当前时段"
+                                remainToLimitMin != null && remainToLimitMin <= 30 -> "🚨 极限剩${remainToLimitMin}分"
+                                survMs != null -> "当前可打 · 极限${CheckInRuleEngine.formatSurvivalDeadlineHm(survMs)}"
+                                else -> "当前可打"
+                            }
                             Surface(
                                 color = MaterialTheme.colorScheme.error,
                                 shape = RoundedCornerShape(4.dp)
                             ) {
                                 Text(
-                                    text = if (mode == CheckInRuleMode.FIXED) "当前时段" else "当前可打",
+                                    text = badgeText,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onError
@@ -227,23 +312,52 @@ fun ManualSignPeriodItem(
                         }
                     }
 
+                    val survHm = record.survivalDeadlineMillis?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
+                    val fullSurvHm = record.fullTargetSurvivalMillis?.let { CheckInRuleEngine.formatSurvivalDeadlineHm(it) }
                     val subLine = when {
                         record.impossibleToday -> {
-                            "距上次打卡满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}已跨过今日24:00（若实际打卡更早请点上一条「校准时间」）"
+                            if (record.previousSignMillis != null) {
+                                "距上次(${formatTime(record.previousSignMillis)})满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}已超极限截止（若实际刷脸更早请点上一条「校准时间」）"
+                            } else {
+                                "因前序超过最晚极限时间，今日剩余时间已不足凑满本次间隔"
+                            }
+                        }
+                        mode != CheckInRuleMode.FIXED && isPast -> {
+                            "已超过最晚极限 ${survHm ?: record.baseTimeRange}（本次缺卡，今日无法打满 ${totalTargetCount} 次）"
                         }
                         isCooldown -> {
                             val remainMin = ((unlockAt - nowMillis + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
-                            val prevStr = record.previousSignMillis?.let { " · 上次 ${formatTime(it)}" }.orEmpty()
-                            "还差 ${CheckInRuleEngine.formatDurationShort(remainMin)} 满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}$prevStr"
+                            val prevStr = record.previousSignMillis?.let { " · 上次${formatTime(it)}" }.orEmpty()
+                            val limStr = survHm?.let { " · 极限$it" }.orEmpty()
+                            "还差 ${CheckInRuleEngine.formatDurationShort(remainMin)} 满${CheckInRuleEngine.formatDurationShort(minGapMinutes)}$prevStr$limStr"
                         }
                         isWaitingPrev -> {
-                            "请先完成「${record.waitingPreviousName}」 · 参考时段 ${record.baseTimeRange}"
+                            val limStr = survHm?.let { "最晚极限 $it" } ?: "参考 ${record.baseTimeRange}"
+                            "请先完成「${record.waitingPreviousName}」 · $limStr"
                         }
                         isWaitingPeriodStart -> {
-                            "间隔已满 · 到 ${String.format("%02d:%02d", record.baseStartHour, record.baseStartMinute)} 进入${record.periodName}即可打卡"
+                            val limStr = survHm?.let { " · 最晚极限 $it" }.orEmpty()
+                            "间隔已满 · 到 ${String.format("%02d:%02d", record.baseStartHour, record.baseStartMinute)} 起可打$limStr"
                         }
                         mode == CheckInRuleMode.FLEXIBLE_QUOTA -> {
-                            "有效窗口：${record.timeRange}"
+                            if (!record.completed && fullSurvHm != null && survHm != null &&
+                                record.fullTargetSurvivalMillis != null && record.survivalDeadlineMillis != null &&
+                                record.fullTargetSurvivalMillis < record.survivalDeadlineMillis &&
+                                nowMillis >= record.fullTargetSurvivalMillis
+                            ) {
+                                "已超满${totalTargetCount}次极限($fullSurvHm) · 保剩余次数最晚极限 $survHm"
+                            } else if (!record.completed && survHm != null) {
+                                "有效窗口：${record.timeRange} · 最晚极限 $survHm"
+                            } else {
+                                "有效窗口：${record.timeRange}"
+                            }
+                        }
+                        mode == CheckInRuleMode.PERIOD_INTERVAL && !record.completed && survHm != null -> {
+                            if (record.timeRange != record.baseTimeRange) {
+                                "今日可打：${record.timeRange} · 最晚极限 $survHm"
+                            } else {
+                                "${record.timeRange} · 最晚极限 $survHm"
+                            }
                         }
                         record.timeRange != record.baseTimeRange && !record.completed -> {
                             "今日可打：${record.timeRange}（原定 ${record.baseTimeRange}）"

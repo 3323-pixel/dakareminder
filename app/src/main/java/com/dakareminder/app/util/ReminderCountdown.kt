@@ -17,20 +17,31 @@ object ReminderCountdown {
             return "已完成"
         }
 
-        val uncompletedPeriods = periods.filterIndexed { _, p -> !completed.getOrElse(p.signIndex) { false } && !p.impossibleToday }
+        val nowMillis = java.time.LocalDateTime.of(java.time.LocalDate.now(), currentTime)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+        val uncompletedPeriods = periods.filter { p ->
+            !completed.getOrElse(p.signIndex) { false } && !p.impossibleToday && !p.missedWindow &&
+                (p.latestDeadlineMillis <= 0L || nowMillis < p.latestDeadlineMillis)
+        }
         if (uncompletedPeriods.isEmpty()) {
-            return "今日无可排提醒"
+            return "今日可打时段已结束"
         }
 
-        val currentPeriod = findActivePeriodByMinutes(currentTime, uncompletedPeriods)
+        val currentPeriod = findActivePeriod(currentTime, nowMillis, uncompletedPeriods)
         return if (currentPeriod != null) {
+            if (currentPeriod.survivalDeadlineMillis > nowMillis &&
+                (currentPeriod.survivalDeadlineMillis - nowMillis) <= 30 * 60_000L
+            ) {
+                val limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(currentPeriod.survivalDeadlineMillis)
+                val dur = Duration.ofMillis(currentPeriod.survivalDeadlineMillis - nowMillis)
+                return formatCountdown(dur, "后到极限$limHm", "即将到极限$limHm")
+            }
             val duration = getNextCheckDuration(currentTime, checkIntervalMinutes)
             formatCountdown(duration, "后检查", "即将检查")
         } else {
-            val nextPeriod = findNextPeriodByTime(currentTime, uncompletedPeriods)
+            val nextPeriod = findNextPeriodByTime(currentTime, nowMillis, uncompletedPeriods)
             if (nextPeriod != null && nextPeriod.earliestAllowedSignMillis != null) {
-                val nowMillis = java.time.LocalDateTime.of(java.time.LocalDate.now(), currentTime)
-                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
                 if (nowMillis < nextPeriod.earliestAllowedSignMillis) {
                     val dur = Duration.ofMillis(nextPeriod.earliestAllowedSignMillis - nowMillis)
                     return formatCountdown(dur, "后满间隔可打", "即将满间隔")
@@ -40,15 +51,24 @@ object ReminderCountdown {
         }
     }
 
-    private fun findActivePeriodByMinutes(
+    private fun findActivePeriod(
         now: LocalTime,
+        nowMillis: Long,
         periods: List<SignChecker.TimePeriod>
     ): SignChecker.TimePeriod? {
         val currentMinutes = now.hour * 60 + now.minute
         return periods.firstOrNull { period ->
-            val startMinutes = period.startHour * 60 + period.startMinute
-            val endMinutes = period.endHour * 60 + period.endMinute
-            currentMinutes in startMinutes..endMinutes
+            if (period.waitingPreviousSlotName != null) return@firstOrNull false
+            if (period.earliestAllowedSignMillis != null && nowMillis < period.earliestAllowedSignMillis) {
+                return@firstOrNull false
+            }
+            if (period.exactStartTriggerMillis > 0L && period.latestDeadlineMillis > 0L) {
+                nowMillis >= period.exactStartTriggerMillis && nowMillis < period.latestDeadlineMillis
+            } else {
+                val startMinutes = period.startHour * 60 + period.startMinute
+                val endMinutes = period.endHour * 60 + period.endMinute
+                currentMinutes in startMinutes..endMinutes
+            }
         }
     }
 
@@ -90,12 +110,16 @@ object ReminderCountdown {
 
     private fun findNextPeriodByTime(
         currentTime: LocalTime,
+        nowMillis: Long,
         allPeriods: List<SignChecker.TimePeriod>
     ): SignChecker.TimePeriod? {
         val sorted = allPeriods.sortedWith(
             compareBy<SignChecker.TimePeriod> { it.startHour }.thenBy { it.startMinute }
         )
         for (period in sorted) {
+            if (period.exactStartTriggerMillis > nowMillis) {
+                return period
+            }
             val periodStart = LocalTime.of(period.startHour, period.startMinute)
             if (currentTime.isBefore(periodStart)) {
                 return period

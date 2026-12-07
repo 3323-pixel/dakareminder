@@ -26,25 +26,28 @@ object SignChecker {
         val baseEndMinute: Int = endMinute,
         val exactStartTriggerMillis: Long = 0L,
         val latestDeadlineMillis: Long = 0L,
+        val fullTargetSurvivalMillis: Long = 0L,
+        val survivalDeadlineMillis: Long = 0L,
         val earliestAllowedSignMillis: Long? = null,
         val completed: Boolean = false,
         val impossibleToday: Boolean = false,
+        val missedWindow: Boolean = false,
         val waitingPreviousSlotName: String? = null
     ) {
         fun isActive(currentTime: LocalTime): Boolean {
-            if (impossibleToday) return false
+            if (impossibleToday || missedWindow) return false
             val start = LocalTime.of(startHour, startMinute)
             val end = LocalTime.of(endHour, endMinute, 59)
             return !currentTime.isBefore(start) && !currentTime.isAfter(end)
         }
 
         fun isActiveForReminder(nowMillis: Long, currentTime: LocalTime): Boolean {
-            if (completed || impossibleToday) return false
+            if (completed || impossibleToday || missedWindow) return false
             if (waitingPreviousSlotName != null) return false
             val unlock = earliestAllowedSignMillis
             if (unlock != null && nowMillis < unlock) return false
             if (exactStartTriggerMillis > 0L && latestDeadlineMillis > 0L) {
-                return nowMillis in exactStartTriggerMillis..latestDeadlineMillis
+                return nowMillis >= exactStartTriggerMillis && nowMillis < latestDeadlineMillis
             }
             return isActive(currentTime)
         }
@@ -74,9 +77,12 @@ object SignChecker {
                 baseEndMinute = slot.baseEndMinute,
                 exactStartTriggerMillis = slot.exactStartTriggerMillis,
                 latestDeadlineMillis = slot.latestDeadlineMillis,
+                fullTargetSurvivalMillis = slot.fullTargetSurvivalMillis,
+                survivalDeadlineMillis = slot.survivalDeadlineMillis,
                 earliestAllowedSignMillis = slot.earliestAllowedSignMillis,
                 completed = slot.completed,
                 impossibleToday = slot.impossibleToday,
+                missedWindow = slot.missedWindow,
                 waitingPreviousSlotName = slot.waitingPreviousSlotName
             )
         }

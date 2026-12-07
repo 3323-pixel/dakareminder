@@ -27,8 +27,8 @@ android {
         // 29-33 上以无类型前台服务运行，见 AlarmService.startForegroundCompat
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.13"
+        versionCode = 15
+        versionName = "1.14"
         buildConfigField(
             "String",
             "UPDATE_MANIFEST_URL",

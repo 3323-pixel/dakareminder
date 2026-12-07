@@ -29,8 +29,9 @@ data class CheckInRuleConfig(
     val dayStartHour: Int = 8,
     val dayStartMinute: Int = 0,
     val dayEndHour: Int = 23,
-    val dayEndMinute: Int = 0,
-    val leadRemindMinutes: Int = 30
+    val dayEndMinute: Int = 59,
+    val leadRemindMinutes: Int = 30,
+    val urgentDeadlineAlertEnabled: Boolean = true
 ) {
     fun resolvedMode(): CheckInRuleMode = CheckInRuleMode.fromStorage(mode)
 
@@ -103,6 +104,36 @@ data class CheckInRuleConfig(
                 name = "上午",
                 startHour = 8,
                 startMinute = 0,
+                endHour = 12,
+                endMinute = 0
+            ),
+            TimePeriodSettings.PeriodConfig(
+                stableId = TimePeriodSettings.DEFAULT_PERIODS[1].stableId,
+                index = 1,
+                name = "下午",
+                startHour = 12,
+                startMinute = 0,
+                endHour = 18,
+                endMinute = 0
+            ),
+            TimePeriodSettings.PeriodConfig(
+                stableId = TimePeriodSettings.DEFAULT_PERIODS[2].stableId,
+                index = 2,
+                name = "晚上",
+                startHour = 18,
+                startMinute = 0,
+                endHour = 23,
+                endMinute = 59
+            )
+        )
+
+        val LEGACY_V113_WIDE_THREE_PERIODS: List<TimePeriodSettings.PeriodConfig> = listOf(
+            TimePeriodSettings.PeriodConfig(
+                stableId = TimePeriodSettings.DEFAULT_PERIODS[0].stableId,
+                index = 0,
+                name = "上午",
+                startHour = 8,
+                startMinute = 0,
                 endHour = 11,
                 endMinute = 55
             ),
@@ -125,6 +156,9 @@ data class CheckInRuleConfig(
                 endMinute = 0
             )
         )
+
+        fun isDefaultOrLegacyWidePeriods(periods: List<TimePeriodSettings.PeriodConfig>): Boolean =
+            periods == TimePeriodSettings.DEFAULT_PERIODS || periods == LEGACY_V113_WIDE_THREE_PERIODS
     }
 }
 
@@ -161,11 +195,14 @@ object CheckInRuleEngine {
         val effectiveEndMinute: Int,
         val exactStartTriggerMillis: Long,
         val latestDeadlineMillis: Long,
+        val fullTargetSurvivalMillis: Long,
+        val survivalDeadlineMillis: Long,
         val earliestAllowedSignMillis: Long?,
         val previousSignMillis: Long?,
         val completed: Boolean,
         val signTimeMillis: Long?,
         val impossibleToday: Boolean,
+        val missedWindow: Boolean = false,
         val waitingPreviousSlotName: String?
     ) {
         fun effectiveTimeRange(): String = String.format(
@@ -179,10 +216,10 @@ object CheckInRuleEngine {
         )
 
         fun isActiveForReminder(nowMillis: Long): Boolean {
-            if (completed || impossibleToday) return false
+            if (completed || impossibleToday || missedWindow) return false
             if (waitingPreviousSlotName != null) return false
             if (earliestAllowedSignMillis != null && nowMillis < earliestAllowedSignMillis) return false
-            return nowMillis in exactStartTriggerMillis..latestDeadlineMillis
+            return nowMillis >= exactStartTriggerMillis && nowMillis < latestDeadlineMillis
         }
     }
 
@@ -212,6 +249,80 @@ object CheckInRuleEngine {
 
     fun formatMillisHm(millis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochMilli(millis).atZone(zoneId).toLocalTime().format(hmFormatter)
+
+    fun formatSurvivalDeadlineHm(millis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
+        Instant.ofEpochMilli(millis).atZone(zoneId).toLocalTime().format(hmFormatter)
+
+    /**
+     * 计算某个时段结束点对应的精确截止毫秒时间戳：
+     * - 固定时段模式：兼容历史行为，取 HH:mm:59.999
+     * - 间隔模式（早中晚+间隔 / 全天按次）：23:59 取 23:59:59.999；其余如 12:00 / 18:00 / 20:00 取整点 HH:mm:00.000（到达 12:00:00 即视为超过 12:00 并无缝切入下午）
+     */
+    fun computeRawWindowEndMillis(
+        today: LocalDate,
+        endHour: Int,
+        endMinute: Int,
+        mode: CheckInRuleMode,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Long {
+        if (mode == CheckInRuleMode.FIXED) {
+            return LocalDateTime.of(today, LocalTime.of(endHour, endMinute, 59))
+                .atZone(zoneId).toInstant().toEpochMilli() + 999L
+        }
+        return if (endHour == 23 && endMinute == 59) {
+            LocalDateTime.of(today, LocalTime.of(23, 59, 59))
+                .atZone(zoneId).toInstant().toEpochMilli() + 999L
+        } else {
+            LocalDateTime.of(today, LocalTime.of(endHour, endMinute, 0))
+                .atZone(zoneId).toInstant().toEpochMilli()
+        }
+    }
+
+    /**
+     * 静态倒推打满今日全部目标次数时，每一档的「理论最晚极限打卡时间」（供设置页预览与首页对比）
+     * 公式：L_{N-1} = H_{N-1}，L_i = min(H_i, L_{i+1} - minGap)
+     */
+    fun computeFullTargetSurvivalDeadlines(
+        config: CheckInRuleConfig,
+        configuredPeriods: List<TimePeriodSettings.PeriodConfig>,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<Pair<BaseSlotSpec, Long>> {
+        val clean = config.sanitized()
+        val mode = clean.resolvedMode()
+        val baseSlots = getBaseSlots(clean, configuredPeriods)
+        if (baseSlots.isEmpty()) return emptyList()
+        val minGapMs = clean.effectiveMinIntervalMinutes() * 60_000L
+        val rawEnds = baseSlots.map { spec ->
+            if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
+                computeRawWindowEndMillis(today, clean.dayEndHour, clean.dayEndMinute, mode, zoneId)
+            } else {
+                computeRawWindowEndMillis(today, spec.baseEndHour, spec.baseEndMinute, mode, zoneId)
+            }
+        }
+        val survivals = LongArray(baseSlots.size)
+        survivals[baseSlots.lastIndex] = rawEnds.last()
+        for (i in baseSlots.lastIndex - 1 downTo 0) {
+            survivals[i] = if (minGapMs > 0L) {
+                minOf(rawEnds[i], survivals[i + 1] - minGapMs)
+            } else {
+                rawEnds[i]
+            }
+        }
+        return baseSlots.mapIndexed { idx, spec -> spec to survivals[idx] }
+    }
+
+    /**
+     * 计算当前时刻今日最多还能完成几次打卡（含已完成次数）
+     */
+    fun computeMaxAchievableCountToday(
+        slots: List<ResolvedSlot>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        return slots.count { slot ->
+            slot.completed || (!slot.impossibleToday && !slot.missedWindow && nowMillis < slot.latestDeadlineMillis)
+        }
+    }
 
     /**
      * 将毫秒时间戳向上取整到整分（若存在秒/毫秒余数则进 1 分钟），确保到达 HH:mm:00 时严格满足 >= 间隔要求
@@ -299,8 +410,7 @@ object CheckInRuleEngine {
                 val signTs = completedSignTimesByStableId[spec.stableId]?.takeIf { it > 0L }
                 val startMillis = LocalDateTime.of(today, LocalTime.of(spec.baseStartHour, spec.baseStartMinute))
                     .atZone(zoneId).toInstant().toEpochMilli()
-                val endMillis = LocalDateTime.of(today, LocalTime.of(spec.baseEndHour, spec.baseEndMinute, 59))
-                    .atZone(zoneId).toInstant().toEpochMilli()
+                val endMillis = computeRawWindowEndMillis(today, spec.baseEndHour, spec.baseEndMinute, mode, zoneId)
                 ResolvedSlot(
                     stableId = spec.stableId,
                     index = spec.index,
@@ -315,11 +425,14 @@ object CheckInRuleEngine {
                     effectiveEndMinute = spec.baseEndMinute,
                     exactStartTriggerMillis = startMillis,
                     latestDeadlineMillis = endMillis,
+                    fullTargetSurvivalMillis = endMillis,
+                    survivalDeadlineMillis = endMillis,
                     earliestAllowedSignMillis = null,
                     previousSignMillis = null,
                     completed = signTs != null,
                     signTimeMillis = signTs,
                     impossibleToday = false,
+                    missedWindow = signTs == null && nowMillis >= endMillis,
                     waitingPreviousSlotName = null
                 )
             }
@@ -328,113 +441,193 @@ object CheckInRuleEngine {
         val minGapMs = clean.effectiveMinIntervalMinutes() * 60_000L
         val maxGapMs = clean.effectiveMaxIntervalMinutes() * 60_000L
         val leadMs = clean.leadRemindMinutes * 60_000L
+        val fullSurvivals = computeFullTargetSurvivalDeadlines(clean, configuredPeriods, today, zoneId).map { it.second }
 
-        val results = mutableListOf<ResolvedSlot>()
-        var lastActualSignMillis: Long? = null
-        var lastPredictedReferenceMillis: Long? = null
+        if (mode == CheckInRuleMode.PERIOD_INTERVAL) {
+            val results = mutableListOf<ResolvedSlot>()
+            var lastActualSignMillis: Long? = null
 
-        for ((pos, spec) in baseSlots.withIndex()) {
-            val signTs = completedSignTimesByStableId[spec.stableId]?.takeIf { it > 0L }
-            val completed = signTs != null
-            val baseStartMillis = LocalDateTime.of(today, LocalTime.of(spec.baseStartHour, spec.baseStartMinute))
-                .atZone(zoneId).toInstant().toEpochMilli()
-            val baseEndMillis = LocalDateTime.of(today, LocalTime.of(spec.baseEndHour, spec.baseEndMinute, 59))
-                .atZone(zoneId).toInstant().toEpochMilli()
-
-            // 找到前序尚未完成且仍未过期的槽位（用于提示先完成上一槽位）
-            val activeUncompletedPrev: ResolvedSlot? = results.firstOrNull { prev ->
-                !prev.completed && !prev.impossibleToday && (
-                    mode == CheckInRuleMode.FLEXIBLE_QUOTA || nowMillis <= prev.latestDeadlineMillis
-                )
-            }
-
-            val prevSignForThis = lastActualSignMillis
-            val earliestAllowedMillis: Long? = if (minGapMs > 0L && prevSignForThis != null) {
-                ceilingToWholeMinuteMillis(prevSignForThis + minGapMs)
-            } else {
-                null
-            }
-
-            val impossible = !completed && earliestAllowedMillis != null && earliestAllowedMillis > endOfTodayMillis
-
-            // 计算今日该槽位的截止时间与闹钟起点
-            val remainingAfter = baseSlots.size - 1 - pos
-            val dayHardEndMillis = if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
-                LocalDateTime.of(today, LocalTime.of(clean.dayEndHour, clean.dayEndMinute, 59))
+            for ((pos, spec) in baseSlots.withIndex()) {
+                val signTs = completedSignTimesByStableId[spec.stableId]?.takeIf { it > 0L }
+                val completed = signTs != null
+                val baseStartMillis = LocalDateTime.of(today, LocalTime.of(spec.baseStartHour, spec.baseStartMinute))
                     .atZone(zoneId).toInstant().toEpochMilli()
-            } else {
-                endOfTodayMillis
-            }
-            val latestFeasibleByRemaining = if (minGapMs > 0L && remainingAfter > 0) {
-                (dayHardEndMillis - remainingAfter * minGapMs).coerceAtLeast(baseStartMillis + 15 * 60_000L)
-            } else {
-                dayHardEndMillis
-            }
+                val rawEndMillis = computeRawWindowEndMillis(today, spec.baseEndHour, spec.baseEndMinute, mode, zoneId)
 
-            var deadlineMillis = if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
-                latestFeasibleByRemaining
-            } else {
-                baseEndMillis
-            }
+                val activeUncompletedPrev: ResolvedSlot? = results.firstOrNull { prev ->
+                    !prev.completed && !prev.impossibleToday && !prev.missedWindow && nowMillis < prev.latestDeadlineMillis
+                }
 
-            if (maxGapMs > 0L && prevSignForThis != null) {
-                val maxCap = prevSignForThis + maxGapMs
-                deadlineMillis = minOf(deadlineMillis, maxCap)
-            }
-            if (mode == CheckInRuleMode.FLEXIBLE_QUOTA && !completed && activeUncompletedPrev == null && nowMillis > deadlineMillis) {
-                // 全天按次模式下，若当前轮到的这一项已超过建议截止时间仍未打卡，自动延续提醒至全天结束，避免漏打死锁
-                deadlineMillis = maxOf(dayHardEndMillis, minOf(endOfTodayMillis, nowMillis + 60 * 60_000L))
-            }
-            deadlineMillis = deadlineMillis.coerceAtMost(endOfTodayMillis)
+                val prevSignForThis = lastActualSignMillis
+                val earliestAllowedMillis: Long? = if (minGapMs > 0L && prevSignForThis != null) {
+                    ceilingToWholeMinuteMillis(prevSignForThis + minGapMs)
+                } else {
+                    null
+                }
 
-            var triggerMillis = when (mode) {
-                CheckInRuleMode.PERIOD_INTERVAL -> {
-                    if (earliestAllowedMillis != null) {
+                val deadlineMillis = if (maxGapMs > 0L && prevSignForThis != null) {
+                    minOf(rawEndMillis, prevSignForThis + maxGapMs)
+                } else {
+                    rawEndMillis
+                }
+
+                val impossible = !completed && earliestAllowedMillis != null && earliestAllowedMillis >= deadlineMillis
+                val missed = !completed && !impossible && nowMillis >= deadlineMillis
+
+                val triggerMillis = if (!impossible) {
+                    val rawTrigger = if (earliestAllowedMillis != null) {
                         maxOf(baseStartMillis, earliestAllowedMillis)
                     } else {
                         baseStartMillis
                     }
+                    rawTrigger.coerceAtMost(deadlineMillis)
+                } else {
+                    deadlineMillis
                 }
-                CheckInRuleMode.FLEXIBLE_QUOTA -> {
-                    if (pos == 0) {
-                        baseStartMillis
-                    } else if (prevSignForThis != null) {
-                        if (maxGapMs > 0L) {
-                            val remindBeforeMax = (prevSignForThis + maxGapMs - leadMs)
-                            maxOf(earliestAllowedMillis ?: baseStartMillis, remindBeforeMax)
-                        } else {
-                            earliestAllowedMillis ?: baseStartMillis
-                        }
-                    } else {
-                        val ref = lastPredictedReferenceMillis ?: baseStartMillis
-                        val gap = if (minGapMs > 0L) minGapMs else 180 * 60_000L
-                        ceilingToWholeMinuteMillis(ref + gap)
-                    }
+
+                val fullSurv = fullSurvivals.getOrElse(pos) { rawEndMillis }
+                val survivalMillis = if (!impossible && nowMillis < fullSurv && triggerMillis < fullSurv) {
+                    minOf(deadlineMillis, fullSurv)
+                } else {
+                    deadlineMillis
                 }
-                CheckInRuleMode.FIXED -> baseStartMillis
+
+                val effStartLocal = Instant.ofEpochMilli(triggerMillis).atZone(zoneId).toLocalTime()
+                val effEndLocal = Instant.ofEpochMilli(deadlineMillis).atZone(zoneId).toLocalTime()
+                val waitingPrevName = if (!completed && activeUncompletedPrev != null) activeUncompletedPrev.name else null
+
+                results += ResolvedSlot(
+                    stableId = spec.stableId,
+                    index = spec.index,
+                    name = spec.name,
+                    baseStartHour = spec.baseStartHour,
+                    baseStartMinute = spec.baseStartMinute,
+                    baseEndHour = spec.baseEndHour,
+                    baseEndMinute = spec.baseEndMinute,
+                    effectiveStartHour = effStartLocal.hour,
+                    effectiveStartMinute = effStartLocal.minute,
+                    effectiveEndHour = effEndLocal.hour,
+                    effectiveEndMinute = effEndLocal.minute,
+                    exactStartTriggerMillis = triggerMillis,
+                    latestDeadlineMillis = deadlineMillis,
+                    fullTargetSurvivalMillis = fullSurv,
+                    survivalDeadlineMillis = survivalMillis,
+                    earliestAllowedSignMillis = earliestAllowedMillis,
+                    previousSignMillis = prevSignForThis,
+                    completed = completed,
+                    signTimeMillis = signTs,
+                    impossibleToday = impossible,
+                    missedWindow = missed,
+                    waitingPreviousSlotName = waitingPrevName
+                )
+
+                if (signTs != null) {
+                    lastActualSignMillis = maxOf(lastActualSignMillis ?: 0L, signTs)
+                }
             }
+            return results
+        }
 
-            if (!impossible) {
-                triggerMillis = triggerMillis.coerceAtMost(endOfTodayMillis - 60_000L)
-                // 若因前序较晚打卡导致解锁时间晚于原定结束时间，自动向后顺延有效窗口（至少给 60 分钟窗口，不超今日 23:58）
-                if (triggerMillis >= deadlineMillis) {
-                    deadlineMillis = minOf(endOfTodayMillis, triggerMillis + 60 * 60_000L)
-                }
-            } else {
-                triggerMillis = endOfTodayMillis
-                deadlineMillis = endOfTodayMillis
-            }
+        // CheckInRuleMode.FLEXIBLE_QUOTA
+        val dayStartMillis = LocalDateTime.of(today, LocalTime.of(clean.dayStartHour, clean.dayStartMinute))
+            .atZone(zoneId).toInstant().toEpochMilli()
+        val dayHardEndMillis = computeRawWindowEndMillis(today, clean.dayEndHour, clean.dayEndMinute, mode, zoneId)
 
-            val effStartLocal = Instant.ofEpochMilli(triggerMillis).atZone(zoneId).toLocalTime()
-            val effEndLocal = Instant.ofEpochMilli(deadlineMillis).atZone(zoneId).toLocalTime()
+        data class FlexDraft(
+            val spec: BaseSlotSpec,
+            val signTs: Long?,
+            val completed: Boolean,
+            val prevSignForThis: Long?,
+            val earliestAllowedMillis: Long?,
+            val impossible: Boolean
+        )
 
-            val waitingPrevName = if (!completed && activeUncompletedPrev != null) {
-                activeUncompletedPrev.name
+        val drafts = mutableListOf<FlexDraft>()
+        var lastActualSignMillis: Long? = null
+        var predictedChainMillis: Long? = null
+
+        for (spec in baseSlots) {
+            val signTs = completedSignTimesByStableId[spec.stableId]?.takeIf { it > 0L }
+            val completed = signTs != null
+            val prevSignForThis = lastActualSignMillis
+            val earliestAllowedMillis = if (minGapMs > 0L && prevSignForThis != null) {
+                ceilingToWholeMinuteMillis(prevSignForThis + minGapMs)
             } else {
                 null
             }
+            val earliestPossible = if (completed) {
+                signTs!!
+            } else {
+                val fromPred = if (predictedChainMillis != null && minGapMs > 0L) {
+                    ceilingToWholeMinuteMillis(predictedChainMillis + minGapMs)
+                } else {
+                    0L
+                }
+                maxOf(dayStartMillis, nowMillis, earliestAllowedMillis ?: 0L, fromPred)
+            }
+            val impossible = !completed && earliestPossible >= dayHardEndMillis
+            drafts += FlexDraft(
+                spec = spec,
+                signTs = signTs,
+                completed = completed,
+                prevSignForThis = prevSignForThis,
+                earliestAllowedMillis = earliestAllowedMillis,
+                impossible = impossible
+            )
+            if (signTs != null) {
+                lastActualSignMillis = maxOf(lastActualSignMillis ?: 0L, signTs)
+                predictedChainMillis = lastActualSignMillis
+            } else {
+                predictedChainMillis = earliestPossible
+            }
+        }
 
-            val slot = ResolvedSlot(
+        val lastAchievableIdx = drafts.indexOfLast { it.completed || !it.impossible }
+        val results = mutableListOf<ResolvedSlot>()
+
+        for ((pos, draft) in drafts.withIndex()) {
+            val spec = draft.spec
+            val specStartMillis = LocalDateTime.of(today, LocalTime.of(spec.baseStartHour, spec.baseStartMinute))
+                .atZone(zoneId).toInstant().toEpochMilli()
+            val activeUncompletedPrev = results.firstOrNull { prev ->
+                !prev.completed && !prev.impossibleToday && !prev.missedWindow
+            }
+            val missed = !draft.completed && !draft.impossible && nowMillis >= dayHardEndMillis
+            val remainingAchievableAfter = if (lastAchievableIdx >= pos) (lastAchievableIdx - pos) else 0
+            val dynamicSurv = (dayHardEndMillis - remainingAchievableAfter * minGapMs)
+                .coerceAtLeast(dayStartMillis + 15 * 60_000L)
+                .coerceAtMost(dayHardEndMillis)
+            val survivalMillis = if (maxGapMs > 0L && draft.prevSignForThis != null) {
+                minOf(dynamicSurv, draft.prevSignForThis + maxGapMs)
+            } else {
+                dynamicSurv
+            }
+            val deadlineMillis = if (maxGapMs > 0L && draft.prevSignForThis != null && nowMillis < draft.prevSignForThis + maxGapMs) {
+                minOf(dayHardEndMillis, draft.prevSignForThis + maxGapMs)
+            } else {
+                dayHardEndMillis
+            }
+
+            val triggerMillis = when {
+                draft.impossible -> dayHardEndMillis
+                pos == 0 -> dayStartMillis
+                draft.prevSignForThis != null -> {
+                    if (maxGapMs > 0L) {
+                        val remindBeforeMax = draft.prevSignForThis + maxGapMs - leadMs
+                        maxOf(draft.earliestAllowedMillis ?: dayStartMillis, remindBeforeMax)
+                    } else {
+                        draft.earliestAllowedMillis ?: dayStartMillis
+                    }
+                }
+                else -> specStartMillis
+            }.coerceAtMost(dayHardEndMillis)
+
+            val effStartLocal = Instant.ofEpochMilli(triggerMillis).atZone(zoneId).toLocalTime()
+            val effEndLocal = Instant.ofEpochMilli(survivalMillis).atZone(zoneId).toLocalTime()
+            val waitingPrevName = if (!draft.completed && activeUncompletedPrev != null) activeUncompletedPrev.name else null
+            val fullSurv = fullSurvivals.getOrElse(pos) { dayHardEndMillis }
+
+            results += ResolvedSlot(
                 stableId = spec.stableId,
                 index = spec.index,
                 name = spec.name,
@@ -448,21 +641,16 @@ object CheckInRuleEngine {
                 effectiveEndMinute = effEndLocal.minute,
                 exactStartTriggerMillis = triggerMillis,
                 latestDeadlineMillis = deadlineMillis,
-                earliestAllowedSignMillis = earliestAllowedMillis,
-                previousSignMillis = prevSignForThis,
-                completed = completed,
-                signTimeMillis = signTs,
-                impossibleToday = impossible,
+                fullTargetSurvivalMillis = fullSurv,
+                survivalDeadlineMillis = survivalMillis,
+                earliestAllowedSignMillis = draft.earliestAllowedMillis,
+                previousSignMillis = draft.prevSignForThis,
+                completed = draft.completed,
+                signTimeMillis = draft.signTs,
+                impossibleToday = draft.impossible,
+                missedWindow = missed,
                 waitingPreviousSlotName = waitingPrevName
             )
-            results += slot
-
-            if (signTs != null) {
-                lastActualSignMillis = maxOf(lastActualSignMillis ?: 0L, signTs)
-                lastPredictedReferenceMillis = lastActualSignMillis
-            } else {
-                lastPredictedReferenceMillis = maxOf(nowMillis, triggerMillis)
-            }
         }
 
         return results
@@ -494,11 +682,15 @@ object CheckInRuleEngine {
             return SignEligibility.WaitingPreviousSlot(slot.waitingPreviousSlotName)
         }
 
-        if (slot.impossibleToday && slot.previousSignMillis != null) {
-            return SignEligibility.ImpossibleToday(
-                previousSignMillis = slot.previousSignMillis,
-                requiredMinutes = clean.effectiveMinIntervalMinutes()
-            )
+        if (slot.impossibleToday) {
+            return if (slot.previousSignMillis != null) {
+                SignEligibility.ImpossibleToday(
+                    previousSignMillis = slot.previousSignMillis,
+                    requiredMinutes = clean.effectiveMinIntervalMinutes()
+                )
+            } else {
+                SignEligibility.PastWindow(slot.name, slot.effectiveTimeRange())
+            }
         }
 
         val unlockAt = slot.earliestAllowedSignMillis
@@ -521,7 +713,11 @@ object CheckInRuleEngine {
                     )
                 }
             }
-            if (nowMillis > slot.latestDeadlineMillis) {
+            if (nowMillis >= slot.latestDeadlineMillis) {
+                return SignEligibility.PastWindow(slot.name, slot.effectiveTimeRange())
+            }
+        } else if (mode == CheckInRuleMode.FLEXIBLE_QUOTA) {
+            if (nowMillis >= slot.latestDeadlineMillis) {
                 return SignEligibility.PastWindow(slot.name, slot.effectiveTimeRange())
             }
         }
@@ -558,11 +754,23 @@ object CheckInRuleEngine {
         val minGapMinutes = clean.effectiveMinIntervalMinutes()
         val minGapMs = minGapMinutes * 60_000L
 
-        if (clean.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL && targetSlotIndex > 0 && minGapMinutes > 0) {
-            val candTime = Instant.ofEpochMilli(candidateMillis).atZone(zoneId).toLocalTime()
-            val baseStart = LocalTime.of(targetSpec.baseStartHour, targetSpec.baseStartMinute)
-            if (candTime.isBefore(baseStart)) {
-                return "「${targetSpec.name}」打卡时间不能早于时段起点 ${String.format("%02d:%02d", targetSpec.baseStartHour, targetSpec.baseStartMinute)}"
+        if (clean.resolvedMode() == CheckInRuleMode.PERIOD_INTERVAL) {
+            if (targetSlotIndex > 0 && minGapMinutes > 0) {
+                val candTime = Instant.ofEpochMilli(candidateMillis).atZone(zoneId).toLocalTime()
+                val baseStart = LocalTime.of(targetSpec.baseStartHour, targetSpec.baseStartMinute)
+                if (candTime.isBefore(baseStart)) {
+                    return "「${targetSpec.name}」打卡时间不能早于时段起点 ${String.format("%02d:%02d", targetSpec.baseStartHour, targetSpec.baseStartMinute)}"
+                }
+            }
+            val rawEndMs = computeRawWindowEndMillis(
+                today = today,
+                endHour = targetSpec.baseEndHour,
+                endMinute = targetSpec.baseEndMinute,
+                mode = clean.resolvedMode(),
+                zoneId = zoneId
+            )
+            if (candidateMillis >= rawEndMs) {
+                return "「${targetSpec.name}」打卡时间不能超过最晚极限 ${formatSurvivalDeadlineHm(rawEndMs, zoneId)}"
             }
         }
 

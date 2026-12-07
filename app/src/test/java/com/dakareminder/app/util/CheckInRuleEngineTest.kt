@@ -66,7 +66,7 @@ class CheckInRuleEngineTest {
         )
         val afternoon = slotsAt1300[1]
         assertEquals(ms(14, 31, 0), afternoon.earliestAllowedSignMillis)
-        assertEquals("14:31-17:55", afternoon.effectiveTimeRange())
+        assertEquals("14:31-18:00", afternoon.effectiveTimeRange())
 
         // 13:00 处于冷却期：提醒必须静默，手动点击必须触发 CooldownLocked
         assertFalse(afternoon.isActiveForReminder(ms(13, 0)))
@@ -106,7 +106,7 @@ class CheckInRuleEngineTest {
             zoneId = zone
         )
         val afternoon = slots[1]
-        assertEquals("12:00-17:55", afternoon.effectiveTimeRange())
+        assertEquals("12:00-18:00", afternoon.effectiveTimeRange())
         assertFalse(afternoon.isActiveForReminder(ms(11, 20)))
 
         val elig = CheckInRuleEngine.evaluateSignEligibility(afternoon, cfg, ms(11, 20), zone)
@@ -133,7 +133,7 @@ class CheckInRuleEngineTest {
         val afternoon = slots[1]
         assertNull(afternoon.earliestAllowedSignMillis)
         assertNull(afternoon.waitingPreviousSlotName)
-        assertEquals("12:00-17:55", afternoon.effectiveTimeRange())
+        assertEquals("12:00-18:00", afternoon.effectiveTimeRange())
         assertTrue(afternoon.isActiveForReminder(ms(12, 10)))
         assertEquals(
             CheckInRuleEngine.SignEligibility.Allowed,
@@ -285,5 +285,111 @@ class CheckInRuleEngineTest {
                 zoneId = zone
             )
         )
+    }
+
+    @Test
+    fun survivalDeadlines_exact1200Cutoff_dropsMaxAchievableFromThreeToTwo() {
+        val cfg = CheckInRuleConfig(
+            mode = CheckInRuleMode.PERIOD_INTERVAL.storageValue,
+            minIntervalMinutes = 240
+        )
+        val periods = CheckInRuleConfig.WIDE_THREE_PERIODS
+
+        // 1. 静态倒推极限时间：上午 12:00、下午 18:00、晚上 23:59
+        val fullSurvivals = CheckInRuleEngine.computeFullTargetSurvivalDeadlines(cfg, periods, today, zone)
+        assertEquals("12:00", CheckInRuleEngine.formatSurvivalDeadlineHm(fullSurvivals[0].second, zone))
+        assertEquals("18:00", CheckInRuleEngine.formatSurvivalDeadlineHm(fullSurvivals[1].second, zone))
+        assertEquals("23:59", CheckInRuleEngine.formatSurvivalDeadlineHm(fullSurvivals[2].second, zone))
+
+        // 2. 11:59:59 尚未超过 12:00：上午仍可打，今日最多可打满 3 次
+        val slotsAt1159 = CheckInRuleEngine.resolveTodaySlots(
+            config = cfg,
+            configuredPeriods = periods,
+            completedSignTimesByStableId = emptyMap(),
+            today = today,
+            nowMillis = ms(11, 59, 59),
+            zoneId = zone
+        )
+        assertEquals(3, CheckInRuleEngine.computeMaxAchievableCountToday(slotsAt1159, ms(11, 59, 59)))
+        assertTrue(slotsAt1159[0].isActiveForReminder(ms(11, 59, 59)))
+        assertEquals(
+            CheckInRuleEngine.SignEligibility.Allowed,
+            CheckInRuleEngine.evaluateSignEligibility(slotsAt1159[0], cfg, ms(11, 59, 59), zone)
+        )
+
+        // 3. 到达 12:00:00（超过中午 12 点）：上午已超极限缺卡，今日最多仅剩 2 次，下午立即无缝开启
+        val slotsAt1200 = CheckInRuleEngine.resolveTodaySlots(
+            config = cfg,
+            configuredPeriods = periods,
+            completedSignTimesByStableId = emptyMap(),
+            today = today,
+            nowMillis = ms(12, 0, 0),
+            zoneId = zone
+        )
+        assertEquals(2, CheckInRuleEngine.computeMaxAchievableCountToday(slotsAt1200, ms(12, 0, 0)))
+        assertTrue(slotsAt1200[0].missedWindow)
+        assertTrue(
+            CheckInRuleEngine.evaluateSignEligibility(slotsAt1200[0], cfg, ms(12, 0, 0), zone)
+                is CheckInRuleEngine.SignEligibility.PastWindow
+        )
+        assertTrue(slotsAt1200[1].isActiveForReminder(ms(12, 0, 0)))
+        assertEquals(
+            CheckInRuleEngine.SignEligibility.Allowed,
+            CheckInRuleEngine.evaluateSignEligibility(slotsAt1200[1], cfg, ms(12, 0, 0), zone)
+        )
+    }
+
+    @Test
+    fun survivalDeadlines_backwardTightensWhenEveningEndsEarly_andFlexibleQuotaDegradesAfter1200() {
+        // 场景 A：若当地规定晚上 21:00 截止，则下午为了给晚上留足 4 小时间隔，最晚极限自动从 18:00 收紧为 17:00
+        val earlyEveningPeriods = listOf(
+            CheckInRuleConfig.WIDE_THREE_PERIODS[0], // 08:00-12:00
+            CheckInRuleConfig.WIDE_THREE_PERIODS[1], // 12:00-18:00
+            CheckInRuleConfig.WIDE_THREE_PERIODS[2].copy(endHour = 21, endMinute = 0) // 18:00-21:00
+        )
+        val periodCfg = CheckInRuleConfig(
+            mode = CheckInRuleMode.PERIOD_INTERVAL.storageValue,
+            minIntervalMinutes = 240
+        )
+        val surv = CheckInRuleEngine.computeFullTargetSurvivalDeadlines(periodCfg, earlyEveningPeriods, today, zone)
+        assertEquals("12:00", CheckInRuleEngine.formatSurvivalDeadlineHm(surv[0].second, zone))
+        assertEquals("17:00", CheckInRuleEngine.formatSurvivalDeadlineHm(surv[1].second, zone))
+        assertEquals("21:00", CheckInRuleEngine.formatSurvivalDeadlineHm(surv[2].second, zone))
+
+        // 场景 B：全天按次（08:00-20:00 打满 3 次，间隔 4 小时）-> 三次极限分别为 12:00、16:00、20:00
+        val flexCfg = CheckInRuleConfig(
+            mode = CheckInRuleMode.FLEXIBLE_QUOTA.storageValue,
+            dailyTargetCount = 3,
+            minIntervalMinutes = 240,
+            dayStartHour = 8,
+            dayStartMinute = 0,
+            dayEndHour = 20,
+            dayEndMinute = 0
+        )
+        val flexBefore12 = CheckInRuleEngine.resolveTodaySlots(
+            config = flexCfg,
+            configuredPeriods = emptyList(),
+            completedSignTimesByStableId = emptyMap(),
+            today = today,
+            nowMillis = ms(11, 30),
+            zoneId = zone
+        )
+        assertEquals(3, CheckInRuleEngine.computeMaxAchievableCountToday(flexBefore12, ms(11, 30)))
+        assertEquals("12:00", CheckInRuleEngine.formatSurvivalDeadlineHm(flexBefore12[0].survivalDeadlineMillis, zone))
+        assertEquals("16:00", CheckInRuleEngine.formatSurvivalDeadlineHm(flexBefore12[1].survivalDeadlineMillis, zone))
+        assertEquals("20:00", CheckInRuleEngine.formatSurvivalDeadlineHm(flexBefore12[2].survivalDeadlineMillis, zone))
+
+        // 12:01 仍未打第 1 次：第 3 次立即变为 impossibleToday，最多只能打 2 次，第 1 次保 2 次的极限自动变为 16:00
+        val flexAfter12 = CheckInRuleEngine.resolveTodaySlots(
+            config = flexCfg,
+            configuredPeriods = emptyList(),
+            completedSignTimesByStableId = emptyMap(),
+            today = today,
+            nowMillis = ms(12, 1),
+            zoneId = zone
+        )
+        assertEquals(2, CheckInRuleEngine.computeMaxAchievableCountToday(flexAfter12, ms(12, 1)))
+        assertTrue(flexAfter12[2].impossibleToday)
+        assertEquals("16:00", CheckInRuleEngine.formatSurvivalDeadlineHm(flexAfter12[0].survivalDeadlineMillis, zone))
     }
 }

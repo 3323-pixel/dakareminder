@@ -242,6 +242,82 @@ fun TimePeriodSettingsCard(
                         )
                     }
                 }
+
+                // 2.3 各次最晚极限时间（倒推生死线）与冲刺强提醒开关
+                val survivalList = remember(ruleConfig, periods) {
+                    CheckInRuleEngine.computeFullTargetSurvivalDeadlines(ruleConfig, periods)
+                }
+                if (survivalList.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "⏱ 满 ${survivalList.size} 次最晚极限时间（超过即无法打满今日次数）",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            survivalList.forEachIndexed { idx, (spec, survMillis) ->
+                                val limitHm = CheckInRuleEngine.formatSurvivalDeadlineHm(survMillis)
+                                val tip = if (idx < survivalList.lastIndex) {
+                                    "超 $limitHm 今日无法打满 ${survivalList.size} 次"
+                                } else {
+                                    "今日最后一次截止"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${spec.name} 最晚极限",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "$limitHm（$tip）",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "临近极限时间冲刺强提醒",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "每次距最晚极限剩 30分 / 15分 / 5分 自动强响铃预警",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = ruleConfig.urgentDeadlineAlertEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onSaveRuleConfig(ruleConfig.copy(urgentDeadlineAlertEnabled = enabled), false)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 3. 全天按次专属配置 OR 时段列表配置
@@ -320,7 +396,7 @@ fun TimePeriodSettingsCard(
                         onClick = onApplyWidePeriodsPreset,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("一键套用早/中/晚宽时段（08:00-11:55 / 12:00-17:55 / 18:00-23:00）", fontSize = 11.sp)
+                        Text("一键套用标准早/中/晚极限时段（08:00-12:00 / 12:00-18:00 / 18:00-23:59）", fontSize = 11.sp)
                     }
                 }
 
@@ -349,7 +425,7 @@ fun TimePeriodSettingsCard(
                 ) {
                     Text(
                         text = if (currentMode == CheckInRuleMode.PERIOD_INTERVAL) {
-                            "💡 提示：建议将上/下午/晚上设为宽时段，系统会自动在满足「时段起点 + 最短间隔」两个条件时准时响铃。"
+                            "💡 提示：每个时段的「结束时间」即该时段最晚极限时间（如上午 12:00、下午 18:00），点击对应时段可按当地规定微调。"
                         } else {
                             "💡 提示：点击每个时间段可以自定义时间范围"
                         },

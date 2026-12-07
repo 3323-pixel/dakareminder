@@ -31,8 +31,11 @@ object ExactAlarmScheduler {
     private const val REQUEST_CODE_BASE = 1000
     private const val FOLLOW_UP_REQUEST_CODE_BASE = 3000
     private const val GUARDIAN_REQUEST_CODE_BASE = 2000
+    private const val DEADLINE_WARN_REQUEST_CODE_BASE = 4000
     const val ACTION_GUARDIAN_CHECK = "com.example.daka.GUARDIAN_CHECK"
     const val ACTION_FOLLOW_UP_ALARM = "com.example.daka.FOLLOW_UP_ALARM"
+    const val ACTION_DEADLINE_WARNING_ALARM = "com.example.daka.DEADLINE_WARNING_ALARM"
+    private val DEADLINE_WARNING_LEAD_MINUTES = listOf(30, 15, 5)
 
     // 默认打卡时间点（用于兜底）
     private val DEFAULT_TIME = LocalTime.of(9, 0)
@@ -82,6 +85,8 @@ object ExactAlarmScheduler {
 
         // 调度家属通知闹钟（每个时段有效截止前 15 分钟）
         scheduleGuardianAlarms(context, alarmManager, periods)
+        // 调度极限时间冲刺强提醒闹钟（每次极限截止前 30分 / 15分 / 5分）
+        scheduleDeadlineWarningAlarms(context, periods)
 
         println("[ExactAlarmScheduler] 已调度所有精确闹钟")
         DiagnosticsStore.recordExactAlarmSchedule(
@@ -180,14 +185,31 @@ object ExactAlarmScheduler {
             LocalDateTime.of(LocalDate.now(), LocalTime.of(period.endHour, period.endMinute, 59))
                 .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }
-        val nextTrigger = java.time.Instant.ofEpochMilli(triggerAtMillis)
-            .atZone(ZoneId.systemDefault())
-            .toLocalDateTime()
-        if (System.currentTimeMillis() >= periodEndMillis || triggerAtMillis >= periodEndMillis) {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs >= periodEndMillis) {
             cancelFollowUpAlarm(context, periodIndex)
-            DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束或下次补提醒超出时段 period=$periodIndex")
+            DiagnosticsStore.recordFollowUpSchedule("已取消：时段已结束 period=$periodIndex")
             return false
         }
+        val effectiveTriggerMillis = if (triggerAtMillis >= periodEndMillis) {
+            val remainMs = periodEndMillis - nowMs
+            if (remainMs <= 75_000L) {
+                cancelFollowUpAlarm(context, periodIndex)
+                DiagnosticsStore.recordFollowUpSchedule("已取消：距时段极限截止不足75秒 period=$periodIndex")
+                return false
+            }
+            val lastChance = (periodEndMillis - 90_000L).coerceAtLeast(nowMs + 60_000L)
+            if (lastChance >= periodEndMillis - 15_000L) {
+                cancelFollowUpAlarm(context, periodIndex)
+                return false
+            }
+            lastChance
+        } else {
+            triggerAtMillis
+        }
+        val nextTrigger = java.time.Instant.ofEpochMilli(effectiveTriggerMillis)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
 
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_FOLLOW_UP_ALARM
@@ -201,12 +223,12 @@ object ExactAlarmScheduler {
         )
 
         try {
-            AlarmWakeup.schedule(context, triggerAtMillis, pendingIntent)
+            AlarmWakeup.schedule(context, effectiveTriggerMillis, pendingIntent)
             CoroutineScope(Dispatchers.IO).launch {
                 ReminderStateRepository.recordNextFollowUp(
                     context,
                     periodIndex,
-                    triggerAtMillis
+                    effectiveTriggerMillis
                 )
             }
             DiagnosticsStore.recordFollowUpSchedule("已调度：period=$periodIndex @ ${nextTrigger.toLocalTime()}")
@@ -233,6 +255,7 @@ object ExactAlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(pendingIntent)
+        cancelDeadlineWarningAlarms(context, periodIndex)
         CoroutineScope(Dispatchers.IO).launch {
             ReminderStateRepository.clearNextFollowUp(context, periodIndex)
         }
@@ -495,9 +518,76 @@ object ExactAlarmScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             alarmManager.cancel(pendingIntent)
+            cancelDeadlineWarningAlarms(context, idx)
         }
 
         println("[ExactAlarmScheduler] 已取消所有精确闹钟")
+    }
+
+    private fun scheduleDeadlineWarningAlarms(
+        context: Context,
+        periods: List<SignChecker.TimePeriod>
+    ) {
+        val ruleConfig = try {
+            SettingsCache.getCheckInRuleConfig()
+        } catch (_: Exception) {
+            CheckInRuleConfig()
+        }
+        if (ruleConfig.resolvedMode() == CheckInRuleMode.FIXED || !ruleConfig.urgentDeadlineAlertEnabled) {
+            return
+        }
+        val nowMillis = System.currentTimeMillis()
+        periods.forEach { period ->
+            if (period.completed || period.impossibleToday || period.missedWindow) return@forEach
+            if (period.survivalDeadlineMillis <= nowMillis) return@forEach
+            if (ruleConfig.resolvedMode() == CheckInRuleMode.FLEXIBLE_QUOTA && period.waitingPreviousSlotName != null) {
+                return@forEach
+            }
+            DEADLINE_WARNING_LEAD_MINUTES.forEachIndexed { stageIdx, leadMin ->
+                val warnAtMillis = period.survivalDeadlineMillis - leadMin * 60_000L
+                if (warnAtMillis <= nowMillis + 5_000L) return@forEachIndexed
+                if (period.exactStartTriggerMillis > 0L && warnAtMillis < period.exactStartTriggerMillis) {
+                    return@forEachIndexed
+                }
+                val requestCode = DEADLINE_WARN_REQUEST_CODE_BASE + period.signIndex * 10 + stageIdx
+                val intent = Intent(context, AlarmReceiver::class.java).apply {
+                    action = ACTION_DEADLINE_WARNING_ALARM
+                    putExtra("period_index", period.signIndex)
+                    putExtra("lead_minutes", leadMin)
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    requestCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                try {
+                    AlarmWakeup.schedule(context, warnAtMillis, pendingIntent)
+                    val dt = java.time.Instant.ofEpochMilli(warnAtMillis).atZone(ZoneId.systemDefault()).toLocalTime()
+                    println("[ExactAlarmScheduler] 已调度极限冲刺预警: ${period.name} 截止前${leadMin}分 @ $dt")
+                } catch (e: SecurityException) {
+                    println("[ExactAlarmScheduler] 调度极限冲刺预警失败: ${e.message}")
+                }
+            }
+        }
+    }
+
+    fun cancelDeadlineWarningAlarms(context: Context, periodIndex: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        DEADLINE_WARNING_LEAD_MINUTES.indices.forEach { stageIdx ->
+            val requestCode = DEADLINE_WARN_REQUEST_CODE_BASE + periodIndex * 10 + stageIdx
+            val intent = Intent(context, AlarmReceiver::class.java).apply {
+                action = ACTION_DEADLINE_WARNING_ALARM
+                putExtra("period_index", periodIndex)
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pendingIntent)
+        }
     }
 
     /**

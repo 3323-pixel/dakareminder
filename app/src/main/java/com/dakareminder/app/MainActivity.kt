@@ -702,14 +702,21 @@ class MainActivity : ComponentActivity() {
                             var currentTime by remember { mutableStateOf(LocalTime.now()) }
                             var currentDayStr by remember { mutableStateOf(LocalDate.now().toString()) }
 
-                            // 每秒更新时间并在跨午夜时即时刷新当日记录
+                            // 每秒更新时间，并在整分切换（如 12:00:00 极限截止 / 满间隔解锁）及跨午夜时即时刷新槽位状态
                             LaunchedEffect(Unit) {
+                                var lastMinuteKey = currentTime.hour * 60 + currentTime.minute
                                 while (true) {
                                     kotlinx.coroutines.delay(1000)
-                                    currentTime = LocalTime.now()
+                                    val nowLocal = LocalTime.now()
+                                    currentTime = nowLocal
                                     val todayNow = LocalDate.now().toString()
+                                    val minuteKey = nowLocal.hour * 60 + nowLocal.minute
                                     if (todayNow != currentDayStr) {
                                         currentDayStr = todayNow
+                                        lastMinuteKey = minuteKey
+                                        viewModel.refreshOnResume()
+                                    } else if (minuteKey != lastMinuteKey) {
+                                        lastMinuteKey = minuteKey
                                         viewModel.refreshOnResume()
                                     }
                                 }
@@ -781,7 +788,7 @@ class MainActivity : ComponentActivity() {
                                                 nowMillis = System.currentTimeMillis()
                                             )
                                             val effectivePeriods = resolvedSlots
-                                                .filter { !it.impossibleToday }
+                                                .filter { !it.impossibleToday && !it.missedWindow }
                                                 .map { slot ->
                                                     SignChecker.TimePeriod(
                                                         stableId = slot.stableId,
@@ -791,7 +798,13 @@ class MainActivity : ComponentActivity() {
                                                         endHour = slot.effectiveEndHour,
                                                         endMinute = slot.effectiveEndMinute,
                                                         signIndex = slot.index,
-                                                        earliestAllowedSignMillis = slot.earliestAllowedSignMillis
+                                                        exactStartTriggerMillis = slot.exactStartTriggerMillis,
+                                                        latestDeadlineMillis = slot.latestDeadlineMillis,
+                                                        fullTargetSurvivalMillis = slot.fullTargetSurvivalMillis,
+                                                        survivalDeadlineMillis = slot.survivalDeadlineMillis,
+                                                        earliestAllowedSignMillis = slot.earliestAllowedSignMillis,
+                                                        missedWindow = slot.missedWindow,
+                                                        waitingPreviousSlotName = slot.waitingPreviousSlotName
                                                     )
                                                 }
                                             val maxIndex = (effectivePeriods.maxOfOrNull { it.signIndex } ?: 0).coerceAtLeast(0)

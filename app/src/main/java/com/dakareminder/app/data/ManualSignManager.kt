@@ -317,7 +317,11 @@ class ManualSignManager(private val context: Context) {
                 earliestAllowedSignMillis = slot.earliestAllowedSignMillis,
                 previousSignMillis = slot.previousSignMillis,
                 latestDeadlineMillis = slot.latestDeadlineMillis,
+                exactStartTriggerMillis = slot.exactStartTriggerMillis,
+                fullTargetSurvivalMillis = slot.fullTargetSurvivalMillis,
+                survivalDeadlineMillis = slot.survivalDeadlineMillis,
                 impossibleToday = slot.impossibleToday,
+                missedWindow = slot.missedWindow,
                 waitingPreviousName = slot.waitingPreviousSlotName,
                 baseStartHour = slot.baseStartHour,
                 baseStartMinute = slot.baseStartMinute
@@ -387,7 +391,11 @@ class ManualSignManager(private val context: Context) {
         val earliestAllowedSignMillis: Long? = null,
         val previousSignMillis: Long? = null,
         val latestDeadlineMillis: Long? = null,
+        val exactStartTriggerMillis: Long = 0L,
+        val fullTargetSurvivalMillis: Long? = null,
+        val survivalDeadlineMillis: Long? = null,
         val impossibleToday: Boolean = false,
+        val missedWindow: Boolean = false,
         val waitingPreviousName: String? = null,
         val baseStartHour: Int = 0,
         val baseStartMinute: Int = 0

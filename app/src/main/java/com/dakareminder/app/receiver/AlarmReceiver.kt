@@ -32,7 +32,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val action = intent.action
         if (action != "com.example.daka.EXACT_ALARM" &&
             action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK &&
-            action != ExactAlarmScheduler.ACTION_FOLLOW_UP_ALARM) {
+            action != ExactAlarmScheduler.ACTION_FOLLOW_UP_ALARM &&
+            action != ExactAlarmScheduler.ACTION_DEADLINE_WARNING_ALARM) {
             return
         }
 
@@ -72,11 +73,12 @@ class AlarmReceiver : BroadcastReceiver() {
             println("[AlarmReceiver] 已重新调度明天闹钟: periodIndex=$periodIndex")
         }
 
+        val isDeadlineWarning = action == ExactAlarmScheduler.ACTION_DEADLINE_WARNING_ALARM
         try {
             runBlocking {
                 TimePeriodCache.refresh(context)
                 SettingsCache.refresh(context)
-                checkAndNotify(context, periodIndex)
+                checkAndNotify(context, periodIndex, isDeadlineWarning)
             }
         } catch (e: Exception) {
             val reason = "提醒处理失败：${e.javaClass.simpleName}: ${e.message}"
@@ -87,20 +89,25 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun checkAndNotify(context: Context, periodIndex: Int) {
+    private suspend fun checkAndNotify(
+        context: Context,
+        periodIndex: Int,
+        isDeadlineWarning: Boolean = false
+    ) {
         val settingsRepository = SettingsRepository(context)
         val intervalMinutes = settingsRepository.checkIntervalMinutes.first()
             .coerceAtLeast(com.dakareminder.app.util.AppConstants.MIN_CHECK_INTERVAL_MINUTES)
 
         val manualSignManager = ManualSignManager(context)
         val records = manualSignManager.getTodayRecords()
-        val targetPeriod = SignChecker.getAllPeriods(context).firstOrNull { it.signIndex == periodIndex }
+        val allPeriods = SignChecker.getAllPeriods(context)
+        val targetPeriod = allPeriods.firstOrNull { it.signIndex == periodIndex }
         val isPeriodCompleted = records.firstOrNull {
             it.periodStableId == targetPeriod?.stableId
         }?.completed ?: false
 
         println("[AlarmReceiver] records=${records.map { "${it.periodIndex}:${it.completed}" }}")
-        println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted")
+        println("[AlarmReceiver] 时段 $periodIndex 是否完成: $isPeriodCompleted, isDeadlineWarning=$isDeadlineWarning")
         if (!isPeriodCompleted) {
             val nowMillis = System.currentTimeMillis()
             val unlockAt = targetPeriod?.earliestAllowedSignMillis
@@ -110,8 +117,9 @@ class AlarmReceiver : BroadcastReceiver() {
                 ExactAlarmScheduler.scheduleAllAlarms(context)
                 return
             }
-            if (targetPeriod?.impossibleToday == true) {
-                DiagnosticsStore.recordAlarmDecision("距上次打卡满规定间隔已跨过今日零点 -> 跳过")
+            if (targetPeriod?.impossibleToday == true || targetPeriod?.missedWindow == true) {
+                DiagnosticsStore.recordAlarmDecision("已超过本次极限截止时间或跨过今日 -> 重新调度下一档")
+                ExactAlarmScheduler.scheduleAllAlarms(context)
                 return
             }
             if (targetPeriod?.waitingPreviousSlotName != null) {
@@ -124,24 +132,61 @@ class AlarmReceiver : BroadcastReceiver() {
                 ExactAlarmScheduler.scheduleAllAlarms(context)
                 return
             }
-            val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
-            if (!decision.shouldNotify) {
-                DiagnosticsStore.recordAlarmDecision(decision.reason)
+
+            if (isDeadlineWarning) {
                 val lastReminded = ReminderStateRepository.getPeriodState(context, periodIndex).lastRemindedAt
-                ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex, lastReminded)
-                return
+                if (lastReminded > 0L && (nowMillis - lastReminded) < 45_000L) {
+                    DiagnosticsStore.recordAlarmDecision("45秒内刚响铃，跳过重叠极限预警")
+                    return
+                }
+            } else {
+                val decision = ReminderCoordinator.evaluate(context, "AlarmReceiver", periodIndex, intervalMinutes)
+                if (!decision.shouldNotify) {
+                    DiagnosticsStore.recordAlarmDecision(decision.reason)
+                    val lastReminded = ReminderStateRepository.getPeriodState(context, periodIndex).lastRemindedAt
+                    ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex, lastReminded)
+                    return
+                }
             }
+
             println("[AlarmReceiver] 需要提醒！触发闹钟服务")
-            DiagnosticsStore.recordAlarmDecision("未完成 -> 提醒")
             val ruleCfg = SettingsCache.getCheckInRuleConfig()
-            val msg = if (targetPeriod != null && ruleCfg.effectiveMinIntervalMinutes() > 0 && periodIndex > 0) {
-                "「${targetPeriod.name}」间隔已满足，请前往官方平台打卡并回本应用确认"
+            val isIntervalMode = ruleCfg.resolvedMode() != com.dakareminder.app.util.CheckInRuleMode.FIXED
+            val isUrgentSurvival = isIntervalMode &&
+                targetPeriod != null &&
+                targetPeriod.survivalDeadlineMillis > nowMillis &&
+                (targetPeriod.survivalDeadlineMillis - nowMillis) <= 35 * 60_000L
+
+            val alarmTitle = if (isUrgentSurvival) "极限时间预警" else "打卡提醒"
+            val msg = if (isUrgentSurvival && targetPeriod != null) {
+                val limitText = com.dakareminder.app.util.CheckInRuleEngine.formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)
+                val remainMins = ((targetPeriod.survivalDeadlineMillis - nowMillis + 59_999L) / 60_000L).coerceAtLeast(1L)
+                val totalSlots = allPeriods.size
+                val maxAchievable = allPeriods.count {
+                    it.completed || (!it.impossibleToday && !it.missedWindow && nowMillis < it.latestDeadlineMillis)
+                }
+                val consequence = if (maxAchievable >= totalSlots) {
+                    "超过 $limitText 今日将无法打满 ${totalSlots} 次"
+                } else {
+                    "超过 $limitText 将再缺一次（今日最多仅剩 ${maxAchievable} 次）"
+                }
+                "紧急！「${targetPeriod.name}」最晚极限 $limitText（仅剩 ${remainMins} 分钟），$consequence！"
+            } else if (targetPeriod != null && ruleCfg.effectiveMinIntervalMinutes() > 0 && periodIndex > 0) {
+                val limitHint = if (targetPeriod.survivalDeadlineMillis > 0L) {
+                    "（最晚极限 ${com.dakareminder.app.util.CheckInRuleEngine.formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)}）"
+                } else ""
+                "「${targetPeriod.name}」间隔已满足$limitHint，请前往官方平台打卡并回本应用确认"
             } else if (targetPeriod != null) {
-                "请及时完成「${targetPeriod.name}」并回本应用验证确认"
+                val limitHint = if (isIntervalMode && targetPeriod.survivalDeadlineMillis > 0L) {
+                    "（最晚极限 ${com.dakareminder.app.util.CheckInRuleEngine.formatSurvivalDeadlineHm(targetPeriod.survivalDeadlineMillis)}）"
+                } else ""
+                "请及时完成「${targetPeriod.name}」$limitHint，完成后回本应用验证确认"
             } else {
                 "请及时完成今日打卡"
             }
-            AlarmService.startAlarm(context, message = msg, periodIndex = periodIndex)
+
+            DiagnosticsStore.recordAlarmDecision(if (isUrgentSurvival) "极限截止冲刺强提醒" else "未完成 -> 提醒")
+            AlarmService.startAlarm(context, title = alarmTitle, message = msg, periodIndex = periodIndex)
             ReminderCoordinator.markTriggered(context, periodIndex, "AlarmReceiver")
             ExactAlarmScheduler.scheduleNextFollowUpAlarm(context, periodIndex)
         } else {

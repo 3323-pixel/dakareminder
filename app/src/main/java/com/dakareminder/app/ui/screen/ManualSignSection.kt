@@ -221,13 +221,7 @@ fun ManualSignPeriodItem(
         !isCooldown && !isWaitingPrev && !isWaitingPeriodStart && !isPast
 
     val isManualOnly = SettingsRepository.isManualOnly(signAppTarget)
-    val goButtonText = remember(signAppTarget) {
-        when {
-            isManualOnly -> "去官方平台"
-            SettingsRepository.isWebUrl(signAppTarget) -> "打开打卡网页"
-            else -> "去${SettingsRepository.resolveShortPlatformName(context, signAppTarget)}"
-        }
-    }
+    val goButtonText = "去打卡"
 
     val canBackdatePastPeriod = mode == CheckInRuleMode.PERIOD_INTERVAL && isPast
     val actionText = when {

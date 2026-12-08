@@ -5,7 +5,7 @@
 ## 核心信息
 - 官方网站：https://remind.332310086.xyz/
 - 开源仓库：https://github.com/3323-pixel/dakareminder ｜ 国内镜像：https://gitee.com/hxcg3323/dakareminder
-- Android 正式版直链（v1.19，仅 6.1 MB，正式签名）：https://remind.332310086.xyz/downloads/daka-v1.19-release.apk
+- Android 正式版直链（v1.20，仅 6.1 MB，正式签名）：https://remind.332310086.xyz/downloads/daka-v1.20-release.apk
 - 适用平台：Android 10+（内置在线更新）、iOS 16+（iOS 26+ 原生支持 AlarmKit 系统锁屏闹钟）
 - 费用与隐私：100% 免费开源、无广告、无账号注册、零云端上传；手机锁屏通知与界面保持中性简洁文案，不暴露敏感身份词。
 

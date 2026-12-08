@@ -118,7 +118,7 @@ class AlarmActivity : ComponentActivity() {
 
         setContent {
             var signCount by remember { mutableIntStateOf(0) }
-            var signButtonLabel by remember { mutableStateOf("去官方平台打卡") }
+            val signButtonLabel = "去打卡"
             val title by titleState
             val message by messageState
             val canSnooze by canSnoozeState
@@ -128,14 +128,6 @@ class AlarmActivity : ComponentActivity() {
 
             LaunchedEffect(isSpotCheck) {
                 signCount = ManualSignManager(this@AlarmActivity).getTodaySignCount()
-                val target = withContext(Dispatchers.IO) {
-                    SettingsRepository(this@AlarmActivity).signAppPackage.first()
-                }
-                signButtonLabel = when {
-                    SettingsRepository.isManualOnly(target) -> "去官方平台打卡"
-                    SettingsRepository.isWebUrl(target) -> "打开网页打卡"
-                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」打卡"
-                }
                 println("[AlarmActivity] signCount=$signCount, isSpotCheck=$isSpotCheck")
             }
 
@@ -318,7 +310,7 @@ fun AlarmScreen(
     signCount: Int,
     title: String,
     message: String,
-    goSignLabel: String = "去官方平台打卡",
+    goSignLabel: String = "去打卡",
     canSnooze: Boolean,
     isScheduleReminder: Boolean,
     isSpotCheckAlert: Boolean = false,

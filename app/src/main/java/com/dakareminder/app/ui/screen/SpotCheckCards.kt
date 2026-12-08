@@ -179,11 +179,7 @@ fun ActiveSpotCheckHomeCard(
     }
 
     val isManualOnly = SettingsRepository.isManualOnly(signAppTarget)
-    val platformButtonText = when {
-        isManualOnly -> "去官方平台打卡"
-        SettingsRepository.isWebUrl(signAppTarget) -> "打开网页打卡"
-        else -> "去「${SettingsRepository.resolveShortPlatformName(context, signAppTarget)}」打卡"
-    }
+    val platformButtonText = "去打卡"
 
     Card(
         modifier = Modifier.fillMaxWidth(),

@@ -170,48 +170,29 @@ class MainActivity : ComponentActivity() {
                 var spotCheckLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastSpotCheckLaunch) }
                 var spotCheckListenerGranted by remember { mutableStateOf(SpotCheckManager.isNotificationListenerEnabled(context)) }
                 var spotCheckSmsGranted by remember { mutableStateOf(SpotCheckManager.isSmsPermissionGranted(context)) }
-                var xiaomiServiceSmsState by remember { mutableStateOf(SpotCheckManager.getXiaomiServiceSmsState(context)) }
                 var spotSetupBannerDismissed by remember { mutableStateOf(false) }
 
                 val smsPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { _ ->
                     spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
-                    xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
                     if (spotCheckSmsGranted) {
                         SmsInboxObserver.ensureRegistered(context)
                         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             SpotCheckManager.scanRecentInboxSms(context, "授权后收件箱扫描")
                         }
-                        if (SpotCheckManager.isXiaomiDevice() &&
-                            xiaomiServiceSmsState != SpotCheckManager.XiaomiServiceSmsState.ALLOWED
-                        ) {
-                            android.widget.Toast.makeText(
-                                context,
-                                "基础短信权限已开启！请在接下来打开的小米权限页中将「通知类短信」也设为始终允许",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                            SpotCheckManager.openXiaomiPermissionEditor(context)
-                        } else {
-                            android.widget.Toast.makeText(
-                                context,
-                                "短信广播与收件箱监听已就绪！",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            "短信广播与收件箱监听已授权（请确认未选择空白通行证）",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
                     } else {
                         android.widget.Toast.makeText(
                             context,
-                            "请在权限页将「短信」和「通知类短信」设为允许（若提示受限设置请先在应用详情右上角允许）",
+                            "若系统提示“受限设置”，请先在应用详情页右上角允许受限设置后再开启短信权限",
                             android.widget.Toast.LENGTH_LONG
                         ).show()
-                        if (SpotCheckManager.isXiaomiDevice()) {
-                            SpotCheckManager.openXiaomiPermissionEditor(context)
-                        } else {
-                            openPermissionSettings(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                            )
-                        }
+                        openPermissionSettings(SpotCheckManager.createAppDetailsSettingsIntent(context))
                     }
                 }
 
@@ -293,7 +274,6 @@ class MainActivity : ComponentActivity() {
                             spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
                             spotCheckListenerGranted = SpotCheckManager.isNotificationListenerEnabled(context)
                             spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
-                            xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
                             viewModel.refreshOnResume()
                         }
                     }
@@ -1070,7 +1050,6 @@ class MainActivity : ComponentActivity() {
                                     SpotCheckSetupBanner(
                                         notificationListenerGranted = spotCheckListenerGranted,
                                         smsPermissionGranted = spotCheckSmsGranted,
-                                        xiaomiServiceSmsState = xiaomiServiceSmsState,
                                         onRequestNotificationListener = {
                                             openPermissionSettings(SpotCheckManager.createNotificationListenerSettingsIntent(context))
                                         },
@@ -1082,8 +1061,8 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             )
                                         },
-                                        onOpenXiaomiServiceSms = {
-                                            SpotCheckManager.openXiaomiPermissionEditor(context)
+                                        onOpenAppDetails = {
+                                            openPermissionSettings(SpotCheckManager.createAppDetailsSettingsIntent(context))
                                         },
                                         onDismissSession = { spotSetupBannerDismissed = true }
                                     )
@@ -1449,13 +1428,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestSpotCheckSmsPermission = {
                                 if (SpotCheckManager.isSmsPermissionGranted(context)) {
-                                    if (SpotCheckManager.isXiaomiDevice()) {
-                                        SpotCheckManager.openXiaomiPermissionEditor(context)
-                                    } else {
-                                        openPermissionSettings(
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                                        )
-                                    }
+                                    openPermissionSettings(SpotCheckManager.createAppDetailsSettingsIntent(context))
                                 } else {
                                     smsPermissionLauncher.launch(
                                         arrayOf(

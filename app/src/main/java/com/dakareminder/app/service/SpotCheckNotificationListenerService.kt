@@ -74,17 +74,13 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         if (!ReminderRuntime.isEnabled(appCtx)) return
 
         val extracted = extractTitleAndFullBody(notification)
-        val isSmsPkg = SpotCheckManager.isKnownSmsPackage(appCtx, pkg)
 
         scope.launch {
             runCatching {
                 val cfg = SettingsRepository(appCtx).getSpotCheckConfigOnce()
                 if (!cfg.enabled) return@launch
-                if (!SpotCheckManager.isAllowedNotificationPackage(appCtx, pkg, cfg.monitorOtherAppNotifications)) {
-                    return@launch
-                }
                 if (extracted != null) {
-                    // 将通知标题（小米智能短信常将“广东省社矫平台”提取到标题）与正文合并解析，避免漏掉关键词或时间戳
+                    // 通用解析：无论是系统默认短信、智能短信卡片/原子通知还是政务小程序通知，只要命中核查关键词即捕获
                     val combinedText = if (extracted.first.isNotBlank() && !extracted.second.contains(extracted.first)) {
                         "${extracted.first}\n${extracted.second}"
                     } else {
@@ -99,8 +95,8 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                         nowMillis = nowMillis
                     )
                 }
-                // 若来自系统短信包（哪怕通知被折叠成“您有1条通知类短信”隐藏了正文），联动扫描一次收件箱完整原文
-                if (isSmsPkg && SpotCheckManager.isReadSmsGranted(appCtx)) {
+                // 任意外部通知到达时，若已授权读取短信，顺带联动扫描一次标准 Telephony.Sms 收件箱（覆盖通知被折叠/隐藏详情场景）
+                if (SpotCheckManager.isReadSmsGranted(appCtx)) {
                     delay(600L)
                     SpotCheckManager.scanRecentInboxSms(appCtx, "通知联动收件箱")
                 }

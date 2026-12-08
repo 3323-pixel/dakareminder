@@ -2,15 +2,12 @@ package com.dakareminder.app.data
 
 import android.Manifest
 import android.app.AlarmManager
-import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
-import android.os.Process
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
@@ -93,35 +90,6 @@ object SpotCheckManager {
         2 to REQ_SPRINT_2M
     )
 
-    private val KNOWN_SMS_PACKAGES = setOf(
-        "com.android.mms",
-        "com.miui.smsextra",
-        "com.xiaomi.rcs",
-        "com.xiaomi.xmsf",
-        "com.miui.notification",
-        "com.miui.securitycenter",
-        "com.cmcc.ccs",
-        "com.chinamobile.rcs",
-        "com.google.android.apps.messaging",
-        "com.samsung.android.messaging",
-        "com.hihonor.mms",
-        "com.huawei.message",
-        "com.android.messaging",
-        "com.coloros.mms",
-        "com.oplus.mms",
-        "com.vivo.message",
-        "com.meizu.pps",
-        "com.lenovo.ideafriend",
-        "com.asus.message"
-    )
-
-    enum class XiaomiServiceSmsState {
-        NOT_XIAOMI,
-        ALLOWED,
-        BLOCKED,
-        UNKNOWN
-    }
-
     data class InboxScanReport(
         val readPermissionGranted: Boolean,
         val totalRecentSmsCount: Int,
@@ -191,74 +159,32 @@ object SpotCheckManager {
         return isReceiveSmsGranted(context) && isReadSmsGranted(context)
     }
 
-    fun isXiaomiDevice(): Boolean {
-        val m = (Build.MANUFACTURER ?: "").lowercase()
-        val b = (Build.BRAND ?: "").lowercase()
-        return m.contains("xiaomi") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
-    }
-
     /**
-     * 检测小米 MIUI / 澎湃 OS 专属「通知类短信」(OP_READ_NOTIFICATION_SMS = 10018) 权限状态。
-     * 小米会将任何含【…平台】通知字样的短信（包括本机双卡互发测试）归为通知类短信：若未允许，广播和收件箱查询均会被系统隐藏。
+     * 标准 Android 应用系统详情与权限设置页 Intent（全品牌通用）
      */
-    fun getXiaomiServiceSmsState(context: Context): XiaomiServiceSmsState {
-        if (!isXiaomiDevice()) return XiaomiServiceSmsState.NOT_XIAOMI
-        return try {
-            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
-                ?: return XiaomiServiceSmsState.UNKNOWN
-            val method = AppOpsManager::class.java.getMethod(
-                "checkOpNoThrow",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                String::class.java
-            )
-            val mode = method.invoke(appOps, 10018, Process.myUid(), context.packageName) as? Int
-                ?: return XiaomiServiceSmsState.UNKNOWN
-            if (mode == AppOpsManager.MODE_ALLOWED) {
-                XiaomiServiceSmsState.ALLOWED
-            } else {
-                XiaomiServiceSmsState.BLOCKED
-            }
-        } catch (_: Throwable) {
-            XiaomiServiceSmsState.UNKNOWN
+    fun createAppDetailsSettingsIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 
     /**
-     * 一键直达小米原生应用权限编辑页（可直接把「短信」和「通知类短信」设为始终允许），失败时自动回退系统应用详情页。
+     * 通用识别系统默认短信/信息/5G消息组件（动态读取系统默认短信包 + 通用命名特征，不写死单一手机品牌）
      */
-    fun openXiaomiPermissionEditor(context: Context) {
-        val pkg = context.packageName
-        val candidates = listOf(
-            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
-                setClassName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
-                )
-                putExtra("extra_pkgname", pkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
-                putExtra("extra_pkgname", pkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        )
-        for (intent in candidates) {
-            if (runCatching { context.startActivity(intent) }.isSuccess) {
-                return
-            }
-        }
-    }
-
     fun isKnownSmsPackage(context: Context, pkg: String): Boolean {
         if (pkg.isBlank() || pkg == context.packageName) return false
-        if (pkg in KNOWN_SMS_PACKAGES) return true
         val defaultSms = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         if (!defaultSms.isNullOrBlank() && pkg == defaultSms) return true
-        return pkg.endsWith(".mms") || pkg.contains(".messaging") || pkg.contains("smsextra")
+        val lower = pkg.lowercase()
+        return lower.contains(".mms") ||
+            lower.endsWith("mms") ||
+            lower.contains("message") ||
+            lower.contains("messaging") ||
+            lower.contains("sms") ||
+            lower.contains(".rcs")
     }
 
     fun isAllowedNotificationPackage(
@@ -522,14 +448,14 @@ object SpotCheckManager {
 
         runCatching {
             appContext.contentResolver.query(
-                Uri.parse("content://sms/inbox"),
-                arrayOf("_id", "address", "body", "date"),
-                "date >= ?",
-                arrayOf(sinceMillis.toString()),
-                "date DESC"
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
+                "${Telephony.Sms.TYPE} = ? AND ${Telephony.Sms.DATE} >= ?",
+                arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString(), sinceMillis.toString()),
+                "${Telephony.Sms.DATE} DESC"
             )?.use { cursor ->
-                val addrIdx = cursor.getColumnIndex("address")
-                val bodyIdx = cursor.getColumnIndex("body")
+                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
                 var inspected = 0
                 while (cursor.moveToNext() && inspected < 15) {
                     inspected++
@@ -544,7 +470,7 @@ object SpotCheckManager {
                 }
             }
         }.onFailure { e ->
-            println("[SpotCheckManager] 查询 content://sms/inbox 异常: ${e.message}")
+            println("[SpotCheckManager] 查询 Telephony.Sms.CONTENT_URI 异常: ${e.message}")
         }
 
         if (ReminderRuntime.isEnabled(appContext)) {

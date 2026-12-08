@@ -38,22 +38,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 首页权限引导提示卡：当用户尚未开启通知栏监听 / 短信读取 / 小米专属「通知类短信」时直接显示一键直达按钮，
- * 全部就绪后自动隐藏，彻底避免用户升级后漏开权限导致真机收不到提醒。
+ * 首页通用权限引导提示卡（全品牌通用）：当尚未开启「通知栏监听」或「短信读取权限」时提供一键直达按钮，
+ * 两项均开启后自动隐藏。
  */
 @Composable
 fun SpotCheckSetupBanner(
     notificationListenerGranted: Boolean,
     smsPermissionGranted: Boolean,
-    xiaomiServiceSmsState: SpotCheckManager.XiaomiServiceSmsState,
     onRequestNotificationListener: () -> Unit,
     onRequestSmsPermission: () -> Unit,
-    onOpenXiaomiServiceSms: () -> Unit,
+    onOpenAppDetails: () -> Unit,
     onDismissSession: () -> Unit
 ) {
-    val isXiaomi = SpotCheckManager.isXiaomiDevice()
-    val needXiaomiServiceSms = isXiaomi && xiaomiServiceSmsState != SpotCheckManager.XiaomiServiceSmsState.ALLOWED
-    if (notificationListenerGranted && smsPermissionGranted && !needXiaomiServiceSms) return
+    if (notificationListenerGranted && smsPermissionGranted) return
 
     val isDark = isSystemInDarkTheme()
     val cardBg = if (isDark) Color(0xFF3B2106) else Color(0xFFFFFBEB)
@@ -78,7 +75,7 @@ fun SpotCheckSetupBanner(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "短信限时提醒 · 需开启以下权限生效",
+                    text = "短信限时提醒 · 开启权限后生效",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = textPrimary,
@@ -98,11 +95,7 @@ fun SpotCheckSetupBanner(
             }
 
             Text(
-                text = if (isXiaomi) {
-                    "小米澎湃 OS 会将【…平台】开头的通知短信（含本机双卡互发测试）归为「通知类短信」，请完成下方一键授权："
-                } else {
-                    "开启通知栏与短信读取权限后，收到核查/签到短信将立即破除静音弹出琥珀色「打卡提醒」："
-                },
+                text = "标准安卓通用双保险：开启下方权限后，收到核查/签到短信将立即破除静音弹出琥珀色「打卡提醒」（安卓 13+ 若开关呈灰色提示“受限设置”，请先点底部「应用详情」允许受限设置；权限请选「允许」勿选空白通行证）：",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = textPrimary.copy(alpha = 0.88f)
@@ -114,7 +107,7 @@ fun SpotCheckSetupBanner(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706), contentColor = Color.White)
                 ) {
-                    Text("1. 一键开启「通知栏监听」（锁屏/后台捕获）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("1. 开启「通知使用权」（锁屏/桌面捕获通知）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -124,23 +117,20 @@ fun SpotCheckSetupBanner(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706), contentColor = Color.White)
                 ) {
-                    Text("2. 一键授权「读取与接收短信」（支持本机双卡互发）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("2. 授权「读取与接收短信」（支持前台双卡互发）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
-            if (needXiaomiServiceSms) {
-                OutlinedButton(
-                    onClick = onOpenXiaomiServiceSms,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, accent)
-                ) {
-                    Text(
-                        text = "小米必开：直达权限页将「通知类短信」设为始终允许 →",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = textPrimary
-                    )
-                }
+            TextButton(
+                onClick = onOpenAppDetails,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = "打开应用系统详情页（解除受限设置 / 检查短信权限） →",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
             }
         }
     }
@@ -371,7 +361,7 @@ fun ActiveSpotCheckHomeCard(
 }
 
 /**
- * 设置页「突击核查短信强提醒」配置卡（双通道授权状态 + 小米澎湃OS指引 + 关键词管理 + 一键模拟测试）
+ * 设置页「短信触发限时提醒」配置卡（全品牌通用标准安卓三通道监听 + 自检扫描 + 关键词管理 + 一键模拟测试）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -387,26 +377,12 @@ fun SpotCheckSettingsCard(
     onSimulateSpotCheck: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
-    val isXiaomi = remember { SpotCheckManager.isXiaomiDevice() }
-    var xiaomiServiceSmsState by remember { mutableStateOf(SpotCheckManager.getXiaomiServiceSmsState(context)) }
     var newKeyword by remember { mutableStateOf("") }
-    var showXiaomiGuide by remember { mutableStateOf(isXiaomi) }
+    var showUniversalGuide by remember { mutableStateOf(false) }
     var showKeywordEditor by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-    }
-
-    val xiaomiReady = !isXiaomi || xiaomiServiceSmsState == SpotCheckManager.XiaomiServiceSmsState.ALLOWED
-    val anyChannelReady = notificationListenerGranted || (smsPermissionGranted && xiaomiReady)
+    val anyChannelReady = notificationListenerGranted || smsPermissionGranted
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -444,9 +420,8 @@ fun SpotCheckSettingsCard(
                             Text(
                                 text = when {
                                     !config.enabled -> "已关闭"
-                                    notificationListenerGranted && smsPermissionGranted && xiaomiReady -> "三通道守护中"
-                                    anyChannelReady -> "部分通道已开"
-                                    isXiaomi && smsPermissionGranted && !xiaomiReady -> "缺小米通知短信权限"
+                                    notificationListenerGranted && smsPermissionGranted -> "三通道守护中"
+                                    anyChannelReady -> "单类通道已开"
                                     else -> "需开启监听权限"
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -479,44 +454,35 @@ fun SpotCheckSettingsCard(
             if (config.enabled) {
                 HorizontalDivider()
 
-                // 三通道权限状态与一键授权
+                // 标准安卓通用三通道权限状态与一键授权
                 Text(
-                    text = "监听通道授权（建议全部点亮，本机双卡互发与 1068 平台全兼容）",
+                    text = "标准安卓通用三通道（建议两项全开，互为保险 · 全机型兼容）",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
                 PermissionStatusRow(
-                    title = "通道1：通知栏监听（后台/熄屏捕获状态栏短信）",
+                    title = "通道1：系统通知栏监听（锁屏/桌面收到短信通知即触发）",
                     isReady = notificationListenerGranted,
                     enabled = remindersEnabled,
                     onClick = onRequestNotificationListener
                 )
 
                 PermissionStatusRow(
-                    title = "通道2&3：短信广播 + 收件箱实时监听（前台双卡互发必开）",
+                    title = "通道2&3：短信广播 + 收件箱实时监听（停留在短信页双卡互发亦触发）",
                     isReady = smsPermissionGranted,
                     enabled = remindersEnabled,
                     onClick = onRequestSmsPermission
                 )
 
-                if (isXiaomi) {
-                    PermissionStatusRow(
-                        title = "小米专属：允许「通知类短信」（捕获【…平台】短信必开）",
-                        isReady = xiaomiServiceSmsState == SpotCheckManager.XiaomiServiceSmsState.ALLOWED,
-                        enabled = remindersEnabled,
-                        onClick = { SpotCheckManager.openXiaomiPermissionEditor(context) }
-                    )
-                }
-
-                // 小米 MIUI / HyperOS 侧载与 1068 通知类短信专项提示
+                // 全品牌通用防拦截检查清单（vivo / OPPO / 华为荣耀 / 小米 / 三星通用）
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showXiaomiGuide = !showXiaomiGuide }
+                        .clickable { showUniversalGuide = !showUniversalGuide }
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
@@ -528,47 +494,34 @@ fun SpotCheckSettingsCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "💡 小米澎湃OS / 安卓13+ 开启权限必看（受限设置 & 1068通知短信）",
+                                text = "💡 全机型通用设置排查（受限设置 / 空白通行证 / 双卡自测说明）",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
                             Icon(
-                                imageVector = if (showXiaomiGuide) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                imageVector = if (showUniversalGuide) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
-                        if (showXiaomiGuide) {
+                        if (showUniversalGuide) {
                             Text(
-                                text = "1. 为什么本机双卡互发【…平台】短信没响？\n" +
-                                    "因为停留在短信对话页发消息时系统不会弹状态栏通知，且小米会把任何带【…】通知字样的短信归为「通知类短信」默认隐藏。只需点上方「小米专属：允许通知类短信」，在权限页把「短信」和「通知类短信」都设为始终允许即可立即读到！\n" +
-                                    "2. 若开启「通知栏监听」时开关呈灰色提示“受限设置”：\n" +
-                                    "请先点下方打开应用系统详情页 → 右上角「⋮」（或滑到最底部）→ 选择「允许受限设置」，返回即可开启。",
+                                text = "1. 安卓 13+「受限设置」解锁：若开启「通知使用权」或「短信」时开关呈灰色，请点下方打开「应用系统详情页」→ 右上角「⋮」（或滑到底部）→ 选择「允许受限设置」，返回即可正常开启。\n" +
+                                    "2. 短信权限勿选「空白通行证」：在应用权限页请将「短信」设为「允许 / 始终允许」（若设为空白通行证或仅使用中允许，系统会返回空列表；部分系统还细分为通知类/验证码短信开关，建议一并允许）。\n" +
+                                    "3. 本机双卡互发自测提示：若停留在系统「信息」聊天窗口内自己给自己发，系统默认不弹状态栏通知（由通道 2&3 读取收件箱触发）；若发出后切回桌面或锁屏，通道 1 也会同步捕获通知。",
                                 fontSize = 11.sp,
                                 lineHeight = 17.sp,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(
-                                    onClick = { SpotCheckManager.openXiaomiPermissionEditor(context) },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                ) {
-                                    Text("直达小米权限页（开通知类短信） →", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                TextButton(
-                                    onClick = {
-                                        val detailIntent = Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.parse("package:${context.packageName}")
-                                        )
-                                        runCatching { context.startActivity(detailIntent) }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                ) {
-                                    Text("应用详情（解受限设置） →", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
+                            TextButton(
+                                onClick = {
+                                    runCatching { context.startActivity(SpotCheckManager.createAppDetailsSettingsIntent(context)) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) {
+                                Text("打开本应用系统详情与权限页 →", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -731,7 +684,7 @@ fun SpotCheckSettingsCard(
                     )
                 }
 
-                // 真机连通自检：立即扫描最近 45 分钟系统收件箱短信
+                // 真机连通自检：立即扫描最近 45 分钟标准安卓收件箱短信
                 OutlinedButton(
                     onClick = {
                         if (!SpotCheckManager.isReadSmsGranted(context)) {
@@ -742,14 +695,13 @@ fun SpotCheckSettingsCard(
                             val report = withContext(Dispatchers.IO) {
                                 SpotCheckManager.scanRecentInboxSms(context, "手动收件箱自检")
                             }
-                            xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
                             val msg = when {
                                 report.matchedSpotCheck ->
                                     "已在收件箱捕获未过期的限时打卡短信并触发提醒！"
-                                isXiaomi && report.bracketNoticeSmsCount == 0 ->
-                                    "近45分钟读到 ${report.totalRecentSmsCount} 条普通短信、0 条【…】通知短信。若刚发过测试短信仍为0，请点上方「小米专属：允许通知类短信」设为始终允许！"
+                                report.totalRecentSmsCount == 0 ->
+                                    "近45分钟收件箱读到 0 条短信。若您刚收到短信仍为0，请在应用权限页确认「短信」设为「允许」（勿选空白通行证），并检查系统信息 App 是否开启了验证码/信息保护拦截。"
                                 else ->
-                                    "收件箱通道正常！近45分钟共读到 ${report.totalRecentSmsCount} 条短信（含 ${report.bracketNoticeSmsCount} 条【…】通知短信，当前无新的未处理待办）"
+                                    "收件箱通道正常！近45分钟共读到 ${report.totalRecentSmsCount} 条短信（含 ${report.bracketNoticeSmsCount} 条通知类短信，当前无新的未过期未处理待办）"
                             }
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }

@@ -14,7 +14,7 @@ data class SpotCheckConfig(
     val keywords: List<String> = DEFAULT_KEYWORDS,
     val defaultDurationMinutes: Int = 60,
     val chaseIntervalMinutes: Int = 10,
-    val monitorOtherAppNotifications: Boolean = false
+    val monitorOtherAppNotifications: Boolean = true
 ) {
     fun sanitized(): SpotCheckConfig {
         val cleanedKeywords = keywords

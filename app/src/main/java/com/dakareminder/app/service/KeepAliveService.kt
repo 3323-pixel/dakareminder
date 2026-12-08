@@ -13,8 +13,13 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.dakareminder.app.R
+import com.dakareminder.app.data.SpotCheckManager
 import com.dakareminder.app.receiver.GuardReceiver
 import com.dakareminder.app.receiver.RestartReceiver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class KeepAliveService : Service() {
 
@@ -27,6 +32,7 @@ class KeepAliveService : Service() {
 
     private var handler: Handler? = null
     private var checkRunnable: Runnable? = null
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -37,15 +43,20 @@ class KeepAliveService : Service() {
         println("=== [KeepAliveService] 主进程保活服务启动 ===")
         createNotificationChannel()
         startForegroundCompat(createNotification())
+        SmsInboxObserver.ensureRegistered(this)
 
         // 启动守护进程
         startGuardService()
 
-        // 定期检查守护进程是否存活
+        // 定期检查守护进程是否存活 + 兜底巡检短信收件箱
         handler = Handler(Looper.getMainLooper())
         checkRunnable = object : Runnable {
             override fun run() {
                 checkGuardService()
+                SmsInboxObserver.ensureRegistered(this@KeepAliveService)
+                ioScope.launch {
+                    runCatching { SpotCheckManager.scanRecentInboxSms(this@KeepAliveService, "常驻收件箱巡检") }
+                }
                 // 每 30 秒检查一次
                 handler?.postDelayed(this, 30000)
             }

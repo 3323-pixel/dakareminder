@@ -2,12 +2,15 @@ package com.dakareminder.app.data
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
@@ -93,6 +96,12 @@ object SpotCheckManager {
     private val KNOWN_SMS_PACKAGES = setOf(
         "com.android.mms",
         "com.miui.smsextra",
+        "com.xiaomi.rcs",
+        "com.xiaomi.xmsf",
+        "com.miui.notification",
+        "com.miui.securitycenter",
+        "com.cmcc.ccs",
+        "com.chinamobile.rcs",
         "com.google.android.apps.messaging",
         "com.samsung.android.messaging",
         "com.hihonor.mms",
@@ -104,6 +113,20 @@ object SpotCheckManager {
         "com.meizu.pps",
         "com.lenovo.ideafriend",
         "com.asus.message"
+    )
+
+    enum class XiaomiServiceSmsState {
+        NOT_XIAOMI,
+        ALLOWED,
+        BLOCKED,
+        UNKNOWN
+    }
+
+    data class InboxScanReport(
+        val readPermissionGranted: Boolean,
+        val totalRecentSmsCount: Int,
+        val bracketNoticeSmsCount: Int,
+        val matchedSpotCheck: Boolean
     )
 
     private val logTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
@@ -150,11 +173,92 @@ object SpotCheckManager {
         }
     }
 
-    fun isSmsPermissionGranted(context: Context): Boolean {
+    fun isReceiveSmsGranted(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECEIVE_SMS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isReadSmsGranted(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isSmsPermissionGranted(context: Context): Boolean {
+        return isReceiveSmsGranted(context) && isReadSmsGranted(context)
+    }
+
+    fun isXiaomiDevice(): Boolean {
+        val m = (Build.MANUFACTURER ?: "").lowercase()
+        val b = (Build.BRAND ?: "").lowercase()
+        return m.contains("xiaomi") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
+    }
+
+    /**
+     * 检测小米 MIUI / 澎湃 OS 专属「通知类短信」(OP_READ_NOTIFICATION_SMS = 10018) 权限状态。
+     * 小米会将任何含【…平台】通知字样的短信（包括本机双卡互发测试）归为通知类短信：若未允许，广播和收件箱查询均会被系统隐藏。
+     */
+    fun getXiaomiServiceSmsState(context: Context): XiaomiServiceSmsState {
+        if (!isXiaomiDevice()) return XiaomiServiceSmsState.NOT_XIAOMI
+        return try {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+                ?: return XiaomiServiceSmsState.UNKNOWN
+            val method = AppOpsManager::class.java.getMethod(
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java
+            )
+            val mode = method.invoke(appOps, 10018, Process.myUid(), context.packageName) as? Int
+                ?: return XiaomiServiceSmsState.UNKNOWN
+            if (mode == AppOpsManager.MODE_ALLOWED) {
+                XiaomiServiceSmsState.ALLOWED
+            } else {
+                XiaomiServiceSmsState.BLOCKED
+            }
+        } catch (_: Throwable) {
+            XiaomiServiceSmsState.UNKNOWN
+        }
+    }
+
+    /**
+     * 一键直达小米原生应用权限编辑页（可直接把「短信」和「通知类短信」设为始终允许），失败时自动回退系统应用详情页。
+     */
+    fun openXiaomiPermissionEditor(context: Context) {
+        val pkg = context.packageName
+        val candidates = listOf(
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                )
+                putExtra("extra_pkgname", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                putExtra("extra_pkgname", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        for (intent in candidates) {
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                return
+            }
+        }
+    }
+
+    fun isKnownSmsPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == context.packageName) return false
+        if (pkg in KNOWN_SMS_PACKAGES) return true
+        val defaultSms = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
+        if (!defaultSms.isNullOrBlank() && pkg == defaultSms) return true
+        return pkg.endsWith(".mms") || pkg.contains(".messaging") || pkg.contains("smsextra")
     }
 
     fun isAllowedNotificationPackage(
@@ -163,10 +267,7 @@ object SpotCheckManager {
         allowOtherApps: Boolean
     ): Boolean {
         if (pkg.isBlank() || pkg == context.packageName) return false
-        if (pkg in KNOWN_SMS_PACKAGES) return true
-        val defaultSms = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
-        if (!defaultSms.isNullOrBlank() && pkg == defaultSms) return true
-        if (pkg.endsWith(".mms") || pkg.contains(".messaging")) return true
+        if (isKnownSmsPackage(context, pkg)) return true
         return allowOtherApps
     }
 
@@ -225,6 +326,21 @@ object SpotCheckManager {
                     return@withLock currentActive
                 }
             }
+            // 3. 与持久化历史记录比对去重（防止收件箱扫描重复触发已完成或已关闭的同条短信）
+            val historyRaw = appContext.spotCheckDataStore.data.first()[HISTORY_LIST_KEY]
+            val historyList = runCatching {
+                json.decodeFromString<List<SpotCheckTask>>(historyRaw ?: "[]")
+            }.getOrDefault(emptyList())
+            val alreadyHandledInHistory = historyList.any { hist ->
+                !hist.isSimulatedTest &&
+                    (nowMillis - hist.receivedAtMillis) <= 6 * 3600_000L &&
+                    (hist.fingerprint == parsed.fingerprint || abs(hist.deadlineMillis - parsed.deadlineMillis) <= 90_000L)
+            }
+            if (alreadyHandledInHistory) {
+                recentFingerprints[parsed.fingerprint] = nowMillis
+                return@withLock currentActive
+            }
+
             recentFingerprints[parsed.fingerprint] = nowMillis
         }
 
@@ -245,8 +361,8 @@ object SpotCheckManager {
         )
 
         val timeTag = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
-        val dlTag = SpotCheckSmsParser.formatDeadlineHms(task.deadlineMillis, nowMillis)
-        val summary = "$timeTag 捕获核查（$sourceChannel · 截止 $dlTag）"
+        val dlTag = SpotCheckSmsParser.formatDeadlineHm(task.deadlineMillis, nowMillis)
+        val summary = "$timeTag 捕获限时提醒（$sourceChannel · 截止 $dlTag）"
 
         saveActiveTaskAndHistory(appContext, task, summary)
         DiagnosticsStore.init(appContext)
@@ -274,7 +390,7 @@ object SpotCheckManager {
             completedAtMillis = nowMillis
         )
         val timeTag = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
-        saveActiveTaskAndHistory(appContext, completedTask, "$timeTag 已确认完成核查")
+        saveActiveTaskAndHistory(appContext, completedTask, "$timeTag 已确认完成限时打卡")
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
         if (AlarmService.isRingingForSpotCheck(current.id)) {
@@ -297,7 +413,7 @@ object SpotCheckManager {
 
         val dismissedTask = current.copy(dismissed = true)
         val timeTag = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
-        val note = if (current.isSimulatedTest) "$timeTag 已结束模拟核查测试" else "$timeTag 已手动关闭核查待办"
+        val note = if (current.isSimulatedTest) "$timeTag 已结束模拟测试" else "$timeTag 已手动关闭限时待办"
         saveActiveTaskAndHistory(appContext, dismissedTask, note)
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
@@ -381,13 +497,91 @@ object SpotCheckManager {
     }
 
     /**
-     * WorkManager 后台巡检兜底：若存在未确认核查且距上次响铃已超追呼间隔，自动补响
+     * 通道3：主动扫描系统收件箱 content://sms/inbox 最近 45 分钟内的已接收短信。
+     * 即使本机双卡互发时停留在短信对话页不弹通知、或广播被拦截，只要收件箱可读就能立即捕获未过期核查短信。
+     */
+    suspend fun scanRecentInboxSms(
+        context: Context,
+        sourceChannel: String = "短信收件箱",
+        nowMillis: Long = System.currentTimeMillis()
+    ): InboxScanReport {
+        val appContext = context.applicationContext
+        if (!isReadSmsGranted(appContext)) {
+            return InboxScanReport(
+                readPermissionGranted = false,
+                totalRecentSmsCount = 0,
+                bracketNoticeSmsCount = 0,
+                matchedSpotCheck = false
+            )
+        }
+        var totalCount = 0
+        var bracketCount = 0
+        var matched = false
+        val sinceMillis = nowMillis - 45 * 60_000L
+        val candidates = mutableListOf<Pair<String, String>>()
+
+        runCatching {
+            appContext.contentResolver.query(
+                Uri.parse("content://sms/inbox"),
+                arrayOf("_id", "address", "body", "date"),
+                "date >= ?",
+                arrayOf(sinceMillis.toString()),
+                "date DESC"
+            )?.use { cursor ->
+                val addrIdx = cursor.getColumnIndex("address")
+                val bodyIdx = cursor.getColumnIndex("body")
+                var inspected = 0
+                while (cursor.moveToNext() && inspected < 15) {
+                    inspected++
+                    val sender = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else ""
+                    val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
+                    if (body.isBlank()) continue
+                    totalCount++
+                    if (body.contains("【") || body.contains("[") || body.contains("通知")) {
+                        bracketCount++
+                    }
+                    candidates += (sender to body)
+                }
+            }
+        }.onFailure { e ->
+            println("[SpotCheckManager] 查询 content://sms/inbox 异常: ${e.message}")
+        }
+
+        if (ReminderRuntime.isEnabled(appContext)) {
+            val beforeActiveId = getActiveTaskOnce(appContext)?.id
+            for ((sender, body) in candidates) {
+                val res = ingestCandidateMessage(
+                    context = appContext,
+                    sender = sender,
+                    rawBody = body,
+                    sourceChannel = sourceChannel,
+                    isSimulatedTest = false,
+                    nowMillis = nowMillis
+                )
+                if (res != null && res.id != beforeActiveId) {
+                    matched = true
+                    break
+                }
+            }
+        }
+
+        return InboxScanReport(
+            readPermissionGranted = true,
+            totalRecentSmsCount = totalCount,
+            bracketNoticeSmsCount = bracketCount,
+            matchedSpotCheck = matched
+        )
+    }
+
+    /**
+     * WorkManager 后台巡检兜底：先扫描一次收件箱，再检查活跃待办追呼
      */
     suspend fun checkActiveTaskInBackground(
         context: Context,
         nowMillis: Long = System.currentTimeMillis()
     ) {
         val appContext = context.applicationContext
+        runCatching { scanRecentInboxSms(appContext, "后台收件箱巡检", nowMillis) }
         val active = getActiveTaskOnce(appContext) ?: return
         if (nowMillis > active.deadlineMillis + 60_000L) return
         val cfg = SettingsRepository(appContext).getSpotCheckConfigOnce()
@@ -516,22 +710,12 @@ object SpotCheckManager {
         task: SpotCheckTask,
         nowMillis: Long
     ) {
-        val remainMs = (task.deadlineMillis - nowMillis).coerceAtLeast(0L)
-        val remainMin = ((remainMs + 59_999L) / 60_000L).coerceAtLeast(1L)
-        val dlText = SpotCheckSmsParser.formatDeadlineHms(task.deadlineMillis, nowMillis)
-        val isUrgent = remainMs <= 20 * 60_000L
-
-        val title = when {
-            task.isSimulatedTest -> "🚨 突击核查模拟测试"
-            isUrgent -> "🚨 紧急核查仅剩${remainMin}分钟"
-            else -> "🚨 收到突击核查短信"
-        }
-        val snippet = if (task.normalizedBody.length > 90) {
-            task.normalizedBody.take(90) + "…"
-        } else {
-            task.normalizedBody
-        }
-        val message = "请在 $dlText 前（仅剩 $remainMin 分钟）完成人脸核查签到！\n完成后请返回本应用确认解除追呼。\n\n短信内容：$snippet"
+        val title = SpotCheckSmsParser.buildDiscreetPopupTitle()
+        val message = SpotCheckSmsParser.buildDiscreetPopupMessage(
+            deadlineMillis = task.deadlineMillis,
+            nowMillis = nowMillis,
+            isSimulatedTest = task.isSimulatedTest
+        )
 
         AlarmService.startAlarm(
             context = context,
@@ -553,18 +737,18 @@ object SpotCheckManager {
         val sendKey = settingsRepo.guardianSendKey.first().trim()
         if (sendKey.isBlank()) return
 
-        val guardianName = settingsRepo.guardianName.first().trim().ifBlank { "被监护人" }
-        val dlText = SpotCheckSmsParser.formatDeadlineHms(task.deadlineMillis, nowMillis)
+        val guardianName = settingsRepo.guardianName.first().trim().ifBlank { "家人" }
+        val dlText = SpotCheckSmsParser.formatDeadlineHm(task.deadlineMillis, nowMillis)
         val remainMin = ((task.deadlineMillis - nowMillis + 59_999L) / 60_000L).coerceAtLeast(1L)
-        val title = "紧急：${guardianName}收到突击核查尚未确认（剩${remainMin}分）"
-        val desp = "${guardianName}收到突击核查短信，要求在 **$dlText** 前完成人脸签到（目前仅剩约 ${remainMin} 分钟），本机尚未完成确认，请立即电话提醒！\n\n短信摘要：${task.normalizedBody}"
+        val title = "提醒：${guardianName}有一项限时打卡待完成（剩${remainMin}分）"
+        val desp = "${guardianName}有一项限时打卡需在 **$dlText** 前完成（目前剩余约 ${remainMin} 分钟），本机尚未确认完成，请及时电话或微信提醒。"
 
         val res = ServerChanApi.send(sendKey, title, desp)
         if (res.isSuccess) {
             val updated = task.copy(guardianNotified = true)
             saveActiveTaskOnly(context, updated)
             val ts = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
-            settingsRepo.saveLastGuardianPushSummary("$ts 推送成功 · 突击核查紧急预警")
+            settingsRepo.saveLastGuardianPushSummary("$ts 推送成功 · 限时打卡提醒")
         }
     }
 

@@ -113,9 +113,10 @@ class OverlayAlertService : Service() {
 
         val density = resources.displayMetrics.density
         val padding = (16 * density).toInt()
+        val bgHex = if (overlaySpotCheckId.isNotBlank()) "#EE6B3410" else "#EE202020"
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#EE202020"))
+            setBackgroundColor(Color.parseColor(bgHex))
             setPadding(padding, padding, padding, padding)
             addView(TextView(this@OverlayAlertService).apply {
                 text = "$overlayTitle\n$overlayMessage"

@@ -35,6 +35,18 @@ class SpotCheckSmsParserTest {
         assertTrue(res1.matchedKeywords.contains("人脸签到"))
         assertTrue(res1.matchedKeywords.contains("社矫"))
         assertEquals("10:18:02", SpotCheckSmsParser.formatDeadlineHms(res1.deadlineMillis, receivedAt, zone))
+        assertEquals("10:18", SpotCheckSmsParser.formatDeadlineHm(res1.deadlineMillis, receivedAt, zone))
+
+        // 验证隐私保护弹窗文案：仅显示“打卡提醒”与截止时间，绝不泄露社矫/核查/人脸/短信原文
+        val popupTitle = SpotCheckSmsParser.buildDiscreetPopupTitle()
+        val popupMsg = SpotCheckSmsParser.buildDiscreetPopupMessage(res1.deadlineMillis, receivedAt, false, zone)
+        assertEquals("打卡提醒", popupTitle)
+        assertEquals("请在 10:18 前完成打卡（剩余 60 分钟）", popupMsg)
+        val forbiddenWords = listOf("社矫", "社区矫正", "核查", "人脸", "抽查", "生物识别", "短信", "🚨")
+        for (word in forbiddenWords) {
+            assertTrue("Popup title leaked $word", !popupTitle.contains(word))
+            assertTrue("Popup message leaked $word", !popupMsg.contains(word))
+        }
 
         // 模拟通知栏大字体折行导致的日期与时间跨行换行 -> 必须解析出完全相同的时间戳和双通道去重指纹
         val wrappedNotificationBody =

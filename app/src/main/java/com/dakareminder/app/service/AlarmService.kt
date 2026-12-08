@@ -514,15 +514,34 @@ class AlarmService : Service() {
         println("[AlarmService] 开始柔和震动")
     }
 
+    private fun buildLockScreenPublicNotification(
+        alarmPendingIntent: PendingIntent,
+        accentColor: Int
+    ): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("打卡提醒")
+            .setContentText("请及时完成打卡")
+            .setColor(accentColor)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(alarmPendingIntent)
+            .build()
+    }
+
     private fun createAlarmNotification(): Notification {
         val alarmPendingIntent = alarmActivityPendingIntent(0)
+        val accentColor = if (currentSpotCheckId.isNotBlank()) 0xFFD97706.toInt() else 0xFF2196F3.toInt()
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(currentTitle)
             .setContentText(currentMessage)
+            .setColor(accentColor)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildLockScreenPublicNotification(alarmPendingIntent, accentColor))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -563,13 +582,16 @@ class AlarmService : Service() {
             }
         }
 
+        val accentColor = if (currentSpotCheckId.isNotBlank()) 0xFFD97706.toInt() else 0xFF2196F3.toInt()
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(currentTitle)
             .setContentText(currentMessage)
+            .setColor(accentColor)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildLockScreenPublicNotification(alarmPendingIntent, accentColor))
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setContentIntent(alarmPendingIntent)

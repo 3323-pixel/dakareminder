@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -34,28 +35,46 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        SmsInboxObserver.ensureRegistered(applicationContext)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        val appCtx = applicationContext
+        SmsInboxObserver.ensureRegistered(appCtx)
         runCatching {
-            DiagnosticsStore.init(applicationContext)
+            DiagnosticsStore.init(appCtx)
             DiagnosticsStore.recordWorkerCheck("短信通知栏监听服务已连接")
+        }
+        // 连接瞬间扫描当前状态栏已存在的未读短信通知 + 收件箱最近短信
+        runCatching { activeNotifications }.getOrNull()?.forEach { sbn ->
+            processStatusBarNotification(sbn)
+        }
+        scope.launch {
+            runCatching { SpotCheckManager.scanRecentInboxSms(appCtx, "通知服务启动扫描") }
         }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        processStatusBarNotification(sbn)
+    }
+
+    private fun processStatusBarNotification(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
         if (sbn.isOngoing) return
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val nowMillis = System.currentTimeMillis()
-        // 忽略超过 10 分钟前的旧历史未读通知（防止重启重连时回放昨日旧短信）
-        if (sbn.postTime > 0L && (nowMillis - sbn.postTime) > 10 * 60_000L) return
-        if (!ReminderRuntime.isEnabled(applicationContext)) return
-
-        val extracted = extractTitleAndFullBody(notification) ?: return
+        // 忽略超过 20 分钟前的旧历史未读通知（防止重启重连时回放昨日旧短信）
+        if (sbn.postTime > 0L && (nowMillis - sbn.postTime) > 20 * 60_000L) return
         val appCtx = applicationContext
+        if (!ReminderRuntime.isEnabled(appCtx)) return
+
+        val extracted = extractTitleAndFullBody(notification)
+        val isSmsPkg = SpotCheckManager.isKnownSmsPackage(appCtx, pkg)
 
         scope.launch {
             runCatching {
@@ -64,14 +83,27 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                 if (!SpotCheckManager.isAllowedNotificationPackage(appCtx, pkg, cfg.monitorOtherAppNotifications)) {
                     return@launch
                 }
-                SpotCheckManager.ingestCandidateMessage(
-                    context = appCtx,
-                    sender = extracted.first,
-                    rawBody = extracted.second,
-                    sourceChannel = "通知栏监听",
-                    isSimulatedTest = false,
-                    nowMillis = nowMillis
-                )
+                if (extracted != null) {
+                    // 将通知标题（小米智能短信常将“广东省社矫平台”提取到标题）与正文合并解析，避免漏掉关键词或时间戳
+                    val combinedText = if (extracted.first.isNotBlank() && !extracted.second.contains(extracted.first)) {
+                        "${extracted.first}\n${extracted.second}"
+                    } else {
+                        extracted.second
+                    }
+                    SpotCheckManager.ingestCandidateMessage(
+                        context = appCtx,
+                        sender = extracted.first,
+                        rawBody = combinedText,
+                        sourceChannel = "通知栏监听",
+                        isSimulatedTest = false,
+                        nowMillis = nowMillis
+                    )
+                }
+                // 若来自系统短信包（哪怕通知被折叠成“您有1条通知类短信”隐藏了正文），联动扫描一次收件箱完整原文
+                if (isSmsPkg && SpotCheckManager.isReadSmsGranted(appCtx)) {
+                    delay(600L)
+                    SpotCheckManager.scanRecentInboxSms(appCtx, "通知联动收件箱")
+                }
             }.onFailure { e ->
                 println("[SpotCheckNotificationListener] 解析异常: ${e.message}")
             }
@@ -85,28 +117,50 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                 ?: extras.getCharSequence(Notification.EXTRA_TITLE)
             )?.toString()?.trim().orEmpty()
 
-        // 优先取 EXTRA_BIG_TEXT 与 MessagingStyle 最新消息，避免 70+ 字长短信被截断丢失末尾“人脸签到”或时间戳
-        val candidates = mutableListOf<String>()
+        // 收集所有可能承载完整长短信与折叠列表的字段（BIG_TEXT / MessagingStyle / InboxStyle TEXT_LINES / TEXT / ticker）
+        val segments = linkedSetOf<String>()
         extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { candidates += it }
+            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
 
-        extractLatestMessagingStyleText(extras)?.takeIf { it.isNotEmpty() }?.let { candidates += it }
+        extractAllMessagingStyleTexts(extras)?.takeIf { it.isNotEmpty() }?.let { segments += it }
+
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
+            ?.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n")
+            ?.let { segments += it }
 
         extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { candidates += it }
+            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
+
+        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
+
+        extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
 
         notification.tickerText?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { candidates += it }
+            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
 
-        val bestBody = candidates.maxByOrNull { it.length } ?: return null
-        return title to bestBody
+        if (segments.isEmpty()) return null
+        return title to segments.joinToString("\n")
     }
 
     @Suppress("DEPRECATION")
-    private fun extractLatestMessagingStyleText(extras: Bundle): String? {
-        val rawArr: Array<Parcelable> = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
-        val lastBundle = rawArr.lastOrNull() as? Bundle ?: return null
-        return lastBundle.getCharSequence("text")?.toString()?.trim()
+    private fun extractAllMessagingStyleTexts(extras: Bundle): String? {
+        val texts = mutableListOf<String>()
+        for (key in listOf(Notification.EXTRA_MESSAGES, Notification.EXTRA_HISTORIC_MESSAGES)) {
+            val rawArr: Array<Parcelable> = extras.getParcelableArray(key) ?: continue
+            for (item in rawArr) {
+                val b = item as? Bundle ?: continue
+                val sender = b.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                val txt = b.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (txt.isNotEmpty()) {
+                    texts += if (sender.isNotEmpty()) "$sender: $txt" else txt
+                }
+            }
+        }
+        return texts.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     override fun onDestroy() {

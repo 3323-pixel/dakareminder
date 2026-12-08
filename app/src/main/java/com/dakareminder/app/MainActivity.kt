@@ -59,10 +59,12 @@ import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.KeepAliveService
 import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.service.DakaWorkerScheduler
+import com.dakareminder.app.service.SmsInboxObserver
 import com.dakareminder.app.service.SpotCheckNotificationListenerService
 import com.dakareminder.app.ui.screen.ActiveSpotCheckHomeCard
 import com.dakareminder.app.ui.screen.CalibrateSignTimeDialog
 import com.dakareminder.app.ui.screen.CaptchaDialog
+import com.dakareminder.app.ui.screen.SpotCheckSetupBanner
 import com.dakareminder.app.ui.screen.DiagnosticsCard
 import com.dakareminder.app.ui.screen.EditPeriodDialog
 import com.dakareminder.app.ui.screen.ManualSignSection
@@ -109,9 +111,11 @@ class MainActivity : ComponentActivity() {
             startPeriodicWork()
             scheduleExactAlarms()
             SpotCheckNotificationListenerService.ensureReboundIfPermitted(this)
-            lifecycleScope.launch {
+            SmsInboxObserver.ensureRegistered(this)
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 TemporaryReminderStore(this@MainActivity).rescheduleAll()
                 SpotCheckManager.rescheduleActiveTaskIfNeeded(this@MainActivity)
+                SpotCheckManager.scanRecentInboxSms(this@MainActivity, "启动收件箱扫描")
             }
         }
 
@@ -166,26 +170,48 @@ class MainActivity : ComponentActivity() {
                 var spotCheckLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastSpotCheckLaunch) }
                 var spotCheckListenerGranted by remember { mutableStateOf(SpotCheckManager.isNotificationListenerEnabled(context)) }
                 var spotCheckSmsGranted by remember { mutableStateOf(SpotCheckManager.isSmsPermissionGranted(context)) }
+                var xiaomiServiceSmsState by remember { mutableStateOf(SpotCheckManager.getXiaomiServiceSmsState(context)) }
+                var spotSetupBannerDismissed by remember { mutableStateOf(false) }
 
                 val smsPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { granted ->
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { _ ->
                     spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
-                    if (granted) {
-                        android.widget.Toast.makeText(
-                            context,
-                            "短信广播权限已授权（小米手机建议在应用权限中同步允许“通知类短信”）",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
+                    xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
+                    if (spotCheckSmsGranted) {
+                        SmsInboxObserver.ensureRegistered(context)
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            SpotCheckManager.scanRecentInboxSms(context, "授权后收件箱扫描")
+                        }
+                        if (SpotCheckManager.isXiaomiDevice() &&
+                            xiaomiServiceSmsState != SpotCheckManager.XiaomiServiceSmsState.ALLOWED
+                        ) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "基础短信权限已开启！请在接下来打开的小米权限页中将「通知类短信」也设为始终允许",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                            SpotCheckManager.openXiaomiPermissionEditor(context)
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                "短信广播与收件箱监听已就绪！",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     } else {
                         android.widget.Toast.makeText(
                             context,
-                            "若系统提示“受限设置”，请先在应用详情页右上角允许受限设置后再开启短信权限",
+                            "请在权限页将「短信」和「通知类短信」设为允许（若提示受限设置请先在应用详情右上角允许）",
                             android.widget.Toast.LENGTH_LONG
                         ).show()
-                        openPermissionSettings(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                        )
+                        if (SpotCheckManager.isXiaomiDevice()) {
+                            SpotCheckManager.openXiaomiPermissionEditor(context)
+                        } else {
+                            openPermissionSettings(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                            )
+                        }
                     }
                 }
 
@@ -194,7 +220,7 @@ class MainActivity : ComponentActivity() {
                     if (SettingsRepository.isManualOnly(target)) {
                         SignPlatformLaunchTracker.recordSpotCheck(spotCheckId, "官方平台")
                         spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
-                        android.widget.Toast.makeText(context, "请自行前往当地官方平台完成核查，完成后回本应用确认", android.widget.Toast.LENGTH_LONG).show()
+                        android.widget.Toast.makeText(context, "请自行前往目标平台完成打卡，完成后回本应用确认", android.widget.Toast.LENGTH_LONG).show()
                         return
                     }
                     val intent = SettingsRepository.createLaunchIntent(context, target)
@@ -267,6 +293,7 @@ class MainActivity : ComponentActivity() {
                             spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
                             spotCheckListenerGranted = SpotCheckManager.isNotificationListenerEnabled(context)
                             spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
+                            xiaomiServiceSmsState = SpotCheckManager.getXiaomiServiceSmsState(context)
                             viewModel.refreshOnResume()
                         }
                     }
@@ -455,20 +482,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // 突击核查完成二次确认 + 算术验证码弹窗
+                // 限时打卡完成二次确认 + 算术验证码弹窗（保持低调中性文案，不外露敏感字样）
                 if (uiState.showSpotCheckPreConfirm && uiState.activeSpotCheck != null) {
                     val activeSpot = uiState.activeSpotCheck!!
                     val target = uiState.signAppTarget
                     val isManualOnly = SettingsRepository.isManualOnly(target)
                     AlertDialog(
                         onDismissRequest = { viewModel.cancelSpotCheckConfirm() },
-                        title = { Text("确认已完成突击核查？") },
+                        title = { Text("确认已完成本次打卡？") },
                         text = {
-                            Text("请确认您已经在官方 APP 或微信小程序中完成了本次人脸核查签到。确认后将停止本次核查的后续追呼闹钟。")
+                            Text("请确认您已在目标平台完成本次限时打卡。确认后将停止本次后续重复提醒。")
                         },
                         confirmButton = {
                             Button(onClick = { viewModel.proceedSpotCheckToCaptcha() }) {
-                                Text("已完成核查")
+                                Text("已完成")
                             }
                         },
                         dismissButton = {
@@ -478,7 +505,7 @@ class MainActivity : ComponentActivity() {
                                         viewModel.cancelSpotCheckConfirm()
                                         launchPlatformForSpotCheck(activeSpot.id)
                                     }) {
-                                        Text("去核查")
+                                        Text("去打卡")
                                     }
                                 }
                                 OutlinedButton(onClick = { viewModel.cancelSpotCheckConfirm() }) {
@@ -491,17 +518,17 @@ class MainActivity : ComponentActivity() {
 
                 if (uiState.showSpotCheckCaptcha && uiState.activeSpotCheck != null) {
                     CaptchaDialog(
-                        periodName = "突击核查人脸签到",
+                        periodName = "限时打卡",
                         enableActualTimePicker = false,
                         onConfirm = {
                             viewModel.confirmSpotCheckCompleted()
                             spotCheckLaunchCtx = null
-                            android.widget.Toast.makeText(context, "突击核查已确认完成，追呼闹钟已解除", android.widget.Toast.LENGTH_SHORT).show()
+                            android.widget.Toast.makeText(context, "已确认完成，后续提醒已解除", android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onConfirmWithTime = { _, _ ->
                             viewModel.confirmSpotCheckCompleted()
                             spotCheckLaunchCtx = null
-                            android.widget.Toast.makeText(context, "突击核查已确认完成，追呼闹钟已解除", android.widget.Toast.LENGTH_SHORT).show()
+                            android.widget.Toast.makeText(context, "已确认完成，后续提醒已解除", android.widget.Toast.LENGTH_SHORT).show()
                         },
                         onDismiss = { viewModel.cancelSpotCheckConfirm() },
                         isSubmitting = false
@@ -991,8 +1018,11 @@ class MainActivity : ComponentActivity() {
                                     activeSpot.id == spotRet.spotCheckId &&
                                     (nowEpochMillis - spotRet.launchedAtMillis) <= 1800_000L
                                 ) {
+                                    val isDarkBanner = androidx.compose.foundation.isSystemInDarkTheme()
+                                    val bannerBg = if (isDarkBanner) androidx.compose.ui.graphics.Color(0xFF3B2106) else androidx.compose.ui.graphics.Color(0xFFFEF3C7)
+                                    val bannerText = if (isDarkBanner) androidx.compose.ui.graphics.Color(0xFFFEF3C7) else androidx.compose.ui.graphics.Color(0xFF78350F)
                                     Card(
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                        colors = CardDefaults.cardColors(containerColor = bannerBg),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -1001,17 +1031,23 @@ class MainActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text("刚从「${spotRet.platformName}」返回", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                                Text("已完成本次突击人脸核查？立即验证解除追呼", fontSize = 11.sp)
+                                                Text("刚从「${spotRet.platformName}」返回", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = bannerText)
+                                                Text("已完成本次限时打卡？确认后停止后续提醒", fontSize = 11.sp, color = bannerText.copy(alpha = 0.88f))
                                             }
-                                            Button(onClick = { viewModel.requestCompleteSpotCheck() }) {
-                                                Text("确认核查", fontSize = 12.sp)
+                                            Button(
+                                                onClick = { viewModel.requestCompleteSpotCheck() },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = androidx.compose.ui.graphics.Color(0xFFD97706),
+                                                    contentColor = androidx.compose.ui.graphics.Color.White
+                                                )
+                                            ) {
+                                                Text("确认完成", fontSize = 12.sp)
                                             }
                                             IconButton(onClick = {
                                                 SignPlatformLaunchTracker.clearSpotCheck()
                                                 spotCheckLaunchCtx = null
                                             }) {
-                                                Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Default.Close, contentDescription = "关闭", tint = bannerText, modifier = Modifier.size(16.dp))
                                             }
                                         }
                                     }
@@ -1029,6 +1065,27 @@ class MainActivity : ComponentActivity() {
                                             viewModel.dismissSpotCheckTask()
                                             spotCheckLaunchCtx = null
                                         }
+                                    )
+                                } else if (remindersEnabled && uiState.spotCheckConfig.enabled && !spotSetupBannerDismissed) {
+                                    SpotCheckSetupBanner(
+                                        notificationListenerGranted = spotCheckListenerGranted,
+                                        smsPermissionGranted = spotCheckSmsGranted,
+                                        xiaomiServiceSmsState = xiaomiServiceSmsState,
+                                        onRequestNotificationListener = {
+                                            openPermissionSettings(SpotCheckManager.createNotificationListenerSettingsIntent(context))
+                                        },
+                                        onRequestSmsPermission = {
+                                            smsPermissionLauncher.launch(
+                                                arrayOf(
+                                                    android.Manifest.permission.RECEIVE_SMS,
+                                                    android.Manifest.permission.READ_SMS
+                                                )
+                                            )
+                                        },
+                                        onOpenXiaomiServiceSms = {
+                                            SpotCheckManager.openXiaomiPermissionEditor(context)
+                                        },
+                                        onDismissSession = { spotSetupBannerDismissed = true }
                                     )
                                 }
 
@@ -1392,11 +1449,20 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestSpotCheckSmsPermission = {
                                 if (SpotCheckManager.isSmsPermissionGranted(context)) {
-                                    openPermissionSettings(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                                    )
+                                    if (SpotCheckManager.isXiaomiDevice()) {
+                                        SpotCheckManager.openXiaomiPermissionEditor(context)
+                                    } else {
+                                        openPermissionSettings(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                        )
+                                    }
                                 } else {
-                                    smsPermissionLauncher.launch(android.Manifest.permission.RECEIVE_SMS)
+                                    smsPermissionLauncher.launch(
+                                        arrayOf(
+                                            android.Manifest.permission.RECEIVE_SMS,
+                                            android.Manifest.permission.READ_SMS
+                                        )
+                                    )
                                 }
                             },
                             onSimulateSpotCheck = {
@@ -1490,9 +1556,11 @@ class MainActivity : ComponentActivity() {
         if (ReminderRuntime.isEnabled(this)) {
             scheduleExactAlarms()
             SpotCheckNotificationListenerService.ensureReboundIfPermitted(this)
-            lifecycleScope.launch {
+            SmsInboxObserver.ensureRegistered(this)
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 TemporaryReminderStore(this@MainActivity).rescheduleAll()
                 SpotCheckManager.rescheduleActiveTaskIfNeeded(this@MainActivity)
+                SpotCheckManager.scanRecentInboxSms(this@MainActivity, "返回前台收件箱扫描")
             }
         }
     }

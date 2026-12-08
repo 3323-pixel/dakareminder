@@ -278,6 +278,44 @@ object SpotCheckSmsParser {
     }
 
     /**
+     * 低调简洁的截止时刻格式（同日仅显示 HH:mm，跨日显示 MM-dd HH:mm），避免弹窗显得突兀
+     */
+    fun formatDeadlineHm(
+        deadlineMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val dlZdt = Instant.ofEpochMilli(deadlineMillis).atZone(zoneId)
+        val nowZdt = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
+        return if (dlZdt.toLocalDate() == nowZdt.toLocalDate()) {
+            dlZdt.toLocalTime().format(hmFormatter)
+        } else {
+            dlZdt.format(mdHmFormatter)
+        }
+    }
+
+    /**
+     * 隐私保护：所有弹窗、悬浮窗、通知栏统一使用普通「打卡提醒」标题，不外露任何敏感字样
+     */
+    fun buildDiscreetPopupTitle(): String = "打卡提醒"
+
+    /**
+     * 隐私保护：弹窗与通知副标题仅提示截止时间与剩余分钟，绝不外露短信原文与核查/社矫等词汇
+     */
+    fun buildDiscreetPopupMessage(
+        deadlineMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        isSimulatedTest: Boolean = false,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val remainMs = (deadlineMillis - nowMillis).coerceAtLeast(0L)
+        val remainMin = ((remainMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+        val dlText = formatDeadlineHm(deadlineMillis, nowMillis, zoneId)
+        val testSuffix = if (isSimulatedTest) " · 测试" else ""
+        return "请在 $dlText 前完成打卡（剩余 ${remainMin} 分钟$testSuffix）"
+    }
+
+    /**
      * 生成官方样例模拟测试短信（截止时间设为当前时间 +60 分钟，1:1 还原真实短信格式）
      */
     fun buildSimulatedSmsBody(

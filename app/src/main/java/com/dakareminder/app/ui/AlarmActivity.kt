@@ -131,11 +131,10 @@ class AlarmActivity : ComponentActivity() {
                 val target = withContext(Dispatchers.IO) {
                     SettingsRepository(this@AlarmActivity).signAppPackage.first()
                 }
-                val actionVerb = if (isSpotCheck) "完成核查" else "打卡"
                 signButtonLabel = when {
-                    SettingsRepository.isManualOnly(target) -> "去官方平台$actionVerb"
-                    SettingsRepository.isWebUrl(target) -> "打开网页$actionVerb"
-                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」$actionVerb"
+                    SettingsRepository.isManualOnly(target) -> "去官方平台打卡"
+                    SettingsRepository.isWebUrl(target) -> "打开网页打卡"
+                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」打卡"
                 }
                 println("[AlarmActivity] signCount=$signCount, isSpotCheck=$isSpotCheck")
             }
@@ -242,7 +241,7 @@ class AlarmActivity : ComponentActivity() {
                     } else {
                         com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, "官方平台")
                     }
-                    Toast.makeText(this@AlarmActivity, "请自行打开当地官方核查/打卡平台，完成后返回本应用确认", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@AlarmActivity, "请自行打开打卡平台，完成后返回本应用确认", Toast.LENGTH_LONG).show()
                     stopAlarmAndFinish(periodIndex = periodIndex, spotCheckId = spotCheckId)
                     return@launch
                 }
@@ -344,11 +343,14 @@ fun AlarmScreen(
         label = "scale"
     )
 
+    // 限时提醒使用沉稳暖琥珀色渐变（与日常蓝紫渐变一眼区分，同时柔和不扎眼，保护公共场合隐私）
     val bgColors = if (isSpotCheckAlert) {
-        listOf(Color(0xFFD32F2F).copy(alpha = 0.92f), Color(0xFF7B1FA2).copy(alpha = 0.85f))
+        listOf(Color(0xFFD97706), Color(0xFFB45309), Color(0xFF78350F))
     } else {
         listOf(Color(0xFF2196F3).copy(alpha = 0.85f), Color(0xFF9C27B0).copy(alpha = 0.72f))
     }
+    val primaryBtnContainer = if (isSpotCheckAlert) Color.White else Color(0xFF4CAF50)
+    val primaryBtnContent = if (isSpotCheckAlert) Color(0xFF92400E) else Color.White
 
     Box(
         modifier = Modifier
@@ -389,7 +391,7 @@ fun AlarmScreen(
                 Text(text = "🔔", fontSize = 68.sp, modifier = Modifier.scale(scale))
             }
 
-            Text(text = title, fontSize = if (isSpotCheckAlert) 32.sp else 40.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2)
+            Text(text = title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2)
 
             if (!isScheduleReminder && !isSpotCheckAlert) {
                 Text(text = "当前已打卡 $signCount 次", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.92f))
@@ -402,14 +404,17 @@ fun AlarmScreen(
             Button(
                 onClick = onGoSign,
                 modifier = Modifier.fillMaxWidth().height(62.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = primaryBtnContainer,
+                    contentColor = primaryBtnContent
+                ),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
                     text = if (isScheduleReminder) "完成本次" else goSignLabel,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = primaryBtnContent,
                     maxLines = 1
                 )
             }
@@ -433,8 +438,8 @@ fun AlarmScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
-                        text = if (isSpotCheckAlert) "稍后处理（未确认将继续追呼）" else "我知道了",
-                        fontSize = if (isSpotCheckAlert) 17.sp else 20.sp,
+                        text = "我知道了",
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )

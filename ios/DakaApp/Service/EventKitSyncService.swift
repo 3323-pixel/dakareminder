@@ -49,8 +49,8 @@ final class EventKitSyncService {
     }
 
     func syncTodayPeriodsIfEnabled(
-        periods: [TimePeriodSettings.PeriodConfig],
-        completedStableIds: Set<String>,
+        resolvedSlots: [CheckInRuleEngine.ResolvedSlot],
+        ruleConfig: CheckInRuleConfig,
         now: Date = Date()
     ) {
         guard SettingsRepository.shared.isRemindersEnabled,
@@ -62,22 +62,34 @@ final class EventKitSyncService {
 
         clearSyncedReminders()
 
+        let mode = ruleConfig.resolvedMode()
         var newIds: [String] = []
-        for period in periods {
-            let isCompleted = completedStableIds.contains(period.stableId)
-            if isCompleted { continue }
+        for slot in resolvedSlots {
+            if slot.completed || slot.impossibleToday || slot.missedWindow { continue }
+            if mode == .flexibleQuota && slot.waitingPreviousSlotName != nil { continue }
 
-            let startToday = DateUtils.combine(date: now, hour: period.startHour, minute: period.startMinute, second: 0)
-            let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
+            let startToday = DateUtils.dateFromMillis(slot.exactStartTriggerMillis)
+            let endToday = DateUtils.dateFromMillis(slot.latestDeadlineMillis)
             guard endToday > now else { continue }
 
-            let alarmDate = startToday > now ? startToday : now.addingTimeInterval(TimeInterval(SettingsRepository.shared.checkIntervalMinutes * 60))
-            guard alarmDate < endToday else { continue }
+            let intervalSec = TimeInterval(max(SettingsRepository.shared.checkIntervalMinutes, AppConstants.CHECK_INTERVAL_MINUTES) * 60)
+            var alarmDate = startToday > now ? startToday : now.addingTimeInterval(intervalSec)
+            if alarmDate >= endToday {
+                let clamped = endToday.addingTimeInterval(-90)
+                guard clamped > now.addingTimeInterval(15) else { continue }
+                alarmDate = clamped
+            }
 
             let ekReminder = EKReminder(eventStore: store)
             ekReminder.calendar = calendar
-            ekReminder.title = "【打卡提醒】\(period.name)（\(period.getTimeRange())）"
-            ekReminder.notes = "请先去官方平台完成打卡，再回到“打卡提醒”App 完成验证码确认。"
+            if mode != .fixed && slot.survivalDeadlineMillis > 0 {
+                let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(slot.survivalDeadlineMillis)
+                ekReminder.title = "【打卡提醒】\(slot.name)（最晚极限 \(limHm)）"
+                ekReminder.notes = "有效窗口：\(slot.effectiveTimeRange())，最晚极限 \(limHm)。请先去官方平台完成打卡，再回到“打卡提醒”App 验证确认。"
+            } else {
+                ekReminder.title = "【打卡提醒】\(slot.name)（\(slot.effectiveTimeRange())）"
+                ekReminder.notes = "请先去官方平台完成打卡，再回到“打卡提醒”App 完成验证码确认。"
+            }
             ekReminder.priority = 1 // 最高优先级 (!)
             ekReminder.dueDateComponents = DateUtils.calendar.dateComponents(
                 [.year, .month, .day, .hour, .minute],

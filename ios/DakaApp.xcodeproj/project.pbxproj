@@ -12,6 +12,7 @@
 		4B172431888EBEFA9C3B7A09 /* FollowUpTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557BF485949112230A1B2F27 /* FollowUpTiming.swift */; };
 		6CF4DA8AC898FCBDE6BC192E /* ForcedAlarmPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */; };
 		481CDD621F3232E10506D18F /* ReminderCountdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25A7E5BB844E9F426864214E /* ReminderCountdown.swift */; };
+		9A81E4C27B534D10A6F2C8E1 /* CheckInRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E72B9A16C345F80D1E3A7B2 /* CheckInRuleEngine.swift */; };
 		15723398ED6CBA7259FCC68E /* DiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */; };
 		2DE6DE38E7B63BEADFBCEC58 /* ReminderStateRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */; };
 		2394CBF4F5425BEC2AACE447 /* ReminderCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */; };
@@ -62,6 +63,7 @@
 		557BF485949112230A1B2F27 /* FollowUpTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FollowUpTiming.swift"; path = "DakaApp/Util/FollowUpTiming.swift"; sourceTree = "<group>"; };
 		EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ForcedAlarmPolicy.swift"; path = "DakaApp/Util/ForcedAlarmPolicy.swift"; sourceTree = "<group>"; };
 		25A7E5BB844E9F426864214E /* ReminderCountdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderCountdown.swift"; path = "DakaApp/Util/ReminderCountdown.swift"; sourceTree = "<group>"; };
+		4E72B9A16C345F80D1E3A7B2 /* CheckInRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CheckInRuleEngine.swift"; path = "DakaApp/Util/CheckInRuleEngine.swift"; sourceTree = "<group>"; };
 		A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticsStore.swift"; path = "DakaApp/Util/DiagnosticsStore.swift"; sourceTree = "<group>"; };
 		DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderStateRepository.swift"; path = "DakaApp/Util/ReminderStateRepository.swift"; sourceTree = "<group>"; };
 		84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReminderCapability.swift"; path = "DakaApp/Util/ReminderCapability.swift"; sourceTree = "<group>"; };
@@ -138,6 +140,7 @@
 				557BF485949112230A1B2F27 /* FollowUpTiming.swift */,
 				EBB299DB4294AF7062D2CD82 /* ForcedAlarmPolicy.swift */,
 				25A7E5BB844E9F426864214E /* ReminderCountdown.swift */,
+				4E72B9A16C345F80D1E3A7B2 /* CheckInRuleEngine.swift */,
 				A2BC7E085C055A4D20C134A0 /* DiagnosticsStore.swift */,
 				DE9CFB5792DE824D8C6EF73B /* ReminderStateRepository.swift */,
 				84AFD60B4CC97DE236833FB3 /* ReminderCapability.swift */,
@@ -278,6 +281,7 @@
 				4B172431888EBEFA9C3B7A09 /* FollowUpTiming.swift in Sources */,
 				6CF4DA8AC898FCBDE6BC192E /* ForcedAlarmPolicy.swift in Sources */,
 				481CDD621F3232E10506D18F /* ReminderCountdown.swift in Sources */,
+				9A81E4C27B534D10A6F2C8E1 /* CheckInRuleEngine.swift in Sources */,
 				15723398ED6CBA7259FCC68E /* DiagnosticsStore.swift in Sources */,
 				2DE6DE38E7B63BEADFBCEC58 /* ReminderStateRepository.swift in Sources */,
 				2394CBF4F5425BEC2AACE447 /* ReminderCapability.swift in Sources */,
@@ -377,14 +381,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DakaApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.12;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -399,14 +403,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = DakaApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.12;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -420,9 +424,9 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.12;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";
@@ -435,9 +439,9 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FZGQA6S46G;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.12;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = qiu.dakaapp.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DakaApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DakaApp";

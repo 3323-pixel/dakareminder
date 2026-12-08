@@ -70,11 +70,19 @@ struct ContentView: View {
                     .zIndex(20)
 
                 CenteredKeyboardSafeModal {
+                    let slotName = viewModel.manualSignRecords.first(where: { $0.periodIndex == viewModel.captchaPeriodIndex })?.periodName
+                        ?? viewModel.timePeriods.first(where: { $0.index == viewModel.captchaPeriodIndex })?.name
+                        ?? ""
                     CaptchaDialogView(
-                        periodName: viewModel.timePeriods.first(where: { $0.index == viewModel.captchaPeriodIndex })?.name ?? "",
+                        periodName: slotName,
                         isSubmitting: viewModel.isSubmittingSign,
-                        onConfirm: { _ in
-                            viewModel.confirmManualSign(periodIndex: viewModel.captchaPeriodIndex)
+                        enableActualTimePicker: viewModel.checkInRuleConfig.resolvedMode() != .fixed,
+                        backdateBeforeMillis: viewModel.captchaBackdateBeforeMillis,
+                        onConfirm: { _, customSignMillis in
+                            viewModel.confirmManualSign(
+                                periodIndex: viewModel.captchaPeriodIndex,
+                                customSignTimeMillis: customSignMillis
+                            )
                         },
                         onDismiss: {
                             DakaKeyboardHelper.dismiss()
@@ -144,7 +152,7 @@ struct ContentView: View {
                             ? "请完成以下计算题以重新启用全部防漏提醒"
                             : "关闭后将停止全部闹钟与防漏提醒，为防误触请先完成计算题",
                         confirmButtonText: targetEnabled ? "确认启用" : "确认关闭",
-                        onConfirm: { _ in
+                        onConfirm: { _, _ in
                             DakaKeyboardHelper.dismiss()
                             viewModel.confirmRemindersToggleCaptcha()
                         },
@@ -155,6 +163,60 @@ struct ContentView: View {
                     )
                 }
                 .zIndex(27)
+            }
+
+            // 防早打冷却拦截模态框（对应 CooldownGuardDialog）
+            if let guardInfo = viewModel.cooldownGuardInfo {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        viewModel.dismissCooldownGuard()
+                    }
+                    .zIndex(28)
+
+                CenteredKeyboardSafeModal {
+                    CooldownGuardDialogView(
+                        info: guardInfo,
+                        onCalibratePrevious: guardInfo.previousSlotIndex.map { prevIdx in
+                            {
+                                viewModel.openCalibrateSignTime(periodIndex: prevIdx)
+                            }
+                        },
+                        onDismiss: {
+                            viewModel.dismissCooldownGuard()
+                        }
+                    )
+                }
+                .zIndex(29)
+            }
+
+            // 已完成打卡项的时间校准模态框（对应 CalibrateSignTimeDialog）
+            if let calRec = viewModel.calibratingRecord {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        DakaKeyboardHelper.dismiss()
+                        viewModel.dismissCalibrateSignTime()
+                    }
+                    .zIndex(30)
+
+                CenteredKeyboardSafeModal {
+                    CalibrateSignTimeDialogView(
+                        record: calRec,
+                        onConfirm: { newMillis in
+                            DakaKeyboardHelper.dismiss()
+                            viewModel.confirmCalibrateSignTime(
+                                periodIndex: calRec.periodIndex,
+                                newSignTimeMillis: newMillis
+                            )
+                        },
+                        onDismiss: {
+                            DakaKeyboardHelper.dismiss()
+                            viewModel.dismissCalibrateSignTime()
+                        }
+                    )
+                }
+                .zIndex(31)
             }
 
             // 全屏强提醒页：置于根级最高 ZStack 覆层，避免与子页 .sheet 碰撞导致关不掉

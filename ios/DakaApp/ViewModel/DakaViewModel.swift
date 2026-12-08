@@ -6,7 +6,19 @@ import SwiftUI
 /// 核心状态管理 ViewModel（1:1 复刻 Android DakaViewModel）
 @MainActor
 final class DakaViewModel: ObservableObject {
+    struct CooldownGuardInfo: Equatable {
+        let slotName: String
+        let previousSignMillis: Int64
+        let unlockAtMillis: Int64
+        let requiredMinutes: Int
+        let previousSlotIndex: Int?
+    }
+
     @Published var manualSignRecords: [ManualSignManager.PeriodRecord] = []
+    @Published var checkInRuleConfig: CheckInRuleConfig = CheckInRuleConfig()
+    @Published var cooldownGuardInfo: CooldownGuardInfo?
+    @Published var calibratingRecord: ManualSignManager.PeriodRecord?
+    @Published var captchaBackdateBeforeMillis: Int64?
     @Published var showCaptcha: Bool = false
     @Published var captchaPeriodIndex: Int = -1
     @Published var isSubmittingSign: Bool = false
@@ -81,11 +93,23 @@ final class DakaViewModel: ObservableObject {
         alarmSoundFileName = settingsRepo.alarmSoundFileName
         alarmSoundName = settingsRepo.alarmSoundDisplayName
         selectedSignApp = settingsRepo.signApp
+        checkInRuleConfig = settingsRepo.checkInRuleConfig
         timePeriods = timePeriodSettings.getAllPeriods()
         manualSignRecords = manualSignManager.getTodayRecords()
         signHistory = manualSignManager.getHistoryEntries(limit: 30)
         tempReminders = tempReminderStore.getAll().sorted { $0.dateTime < $1.dateTime }
         isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    func reloadTodayRecordsOnly() {
+        if manualSignManager.checkAndResetIfNewDay() {
+            reloadAll()
+            Task {
+                await NotificationScheduler.shared.rescheduleAll()
+            }
+        } else {
+            manualSignRecords = manualSignManager.getTodayRecords()
+        }
     }
 
     func refreshCapabilityAndSchedule() async {
@@ -111,6 +135,8 @@ final class DakaViewModel: ObservableObject {
                 if self.manualSignManager.checkAndResetIfNewDay() {
                     self.reloadAll()
                     await NotificationScheduler.shared.rescheduleAll()
+                } else {
+                    self.manualSignRecords = self.manualSignManager.getTodayRecords()
                 }
                 if self.remindersEnabled {
                     _ = await NotificationScheduler.shared.performPeriodicInspection(source: "ForegroundTimer")
@@ -289,8 +315,20 @@ final class DakaViewModel: ObservableObject {
         showToast("已设置打卡平台：\(option.label)")
     }
 
-    /// 首页/弹窗一键前往外部官方打卡平台，并记录跳转上下文用于返回本 App 承接确认
+    /// 首页/弹窗一键前往外部官方打卡平台，并记录跳转上下文用于返回本 App 承接确认（冷却期内拦截防早打）
     func launchSelectedSignPlatform(forPeriodIndex periodIndex: Int) {
+        let now = Date()
+        let nowMs = DateUtils.millis(now)
+        let ruleCfg = settingsRepo.checkInRuleConfig
+        let slots = manualSignManager.resolveTodaySlots(now: now)
+        if let slot = slots.first(where: { $0.index == periodIndex }) {
+            let eligibility = CheckInRuleEngine.evaluateSignEligibility(slot: slot, config: ruleCfg, nowMillis: nowMs)
+            if eligibility != .allowed {
+                requestManualSign(periodIndex: periodIndex)
+                return
+            }
+        }
+
         let signApp = settingsRepo.signApp
         if signApp.isManualOnly {
             AlarmManagerService.shared.recordExternalLaunch(periodIndex: periodIndex, platformName: "官方平台")
@@ -317,27 +355,63 @@ final class DakaViewModel: ObservableObject {
         }
     }
 
-    // MARK: - 手动打卡闭环（温馨提示 -> 算术验证码 -> 记录并取消本轮补提醒）
+    // MARK: - 手动打卡闭环（防早打冷却拦截 -> 温馨提示 -> 算术验证码+实际时间 -> 重算提醒）
 
     func requestManualSign(periodIndex: Int) {
         let now = Date()
-        guard let period = timePeriods.first(where: { $0.index == periodIndex }) else {
+        let nowMs = DateUtils.millis(now)
+        let ruleCfg = settingsRepo.checkInRuleConfig
+        let slots = manualSignManager.resolveTodaySlots(now: now)
+        guard let slot = slots.first(where: { $0.index == periodIndex }) else {
             errorMessage = "无效的时段"
             return
         }
-        let hm = DateUtils.hourMinute(from: now)
-        let nowSeconds = hm.hour * 3600 + hm.minute * 60 + hm.second
-        let endSeconds = period.endHour * 3600 + period.endMinute * 60
-        if nowSeconds > endSeconds {
-            errorMessage = "\(period.name)打卡时段已结束（\(period.getTimeRange())）"
-            return
-        }
-        if manualSignManager.isPeriodCompleted(periodIndex, now: now) {
+        if slot.completed || manualSignManager.isPeriodCompleted(periodIndex, now: now) {
             errorMessage = "该时段已经打过卡了"
             return
         }
-        preSignPeriodIndex = periodIndex
-        showPreSignConfirm = true
+
+        let eligibility = CheckInRuleEngine.evaluateSignEligibility(
+            slot: slot,
+            config: ruleCfg,
+            nowMillis: nowMs
+        )
+        switch eligibility {
+        case .allowed:
+            captchaBackdateBeforeMillis = nil
+            preSignPeriodIndex = periodIndex
+            showPreSignConfirm = true
+
+        case let .cooldownLocked(unlockAtMillis, previousSignMillis, requiredMinutes):
+            DakaHaptics.warning()
+            let prevIdx = slots.last(where: { $0.completed && $0.index < periodIndex })?.index
+            cooldownGuardInfo = CooldownGuardInfo(
+                slotName: slot.name,
+                previousSignMillis: previousSignMillis,
+                unlockAtMillis: unlockAtMillis,
+                requiredMinutes: requiredMinutes,
+                previousSlotIndex: prevIdx
+            )
+
+        case let .waitingPreviousSlot(previousSlotName):
+            errorMessage = "请先完成「\(previousSlotName)」打卡确认"
+
+        case let .waitingPeriodStart(periodName, startText):
+            errorMessage = "尚未进入「\(periodName)」时段，请等到 \(startText) 后再打卡"
+
+        case let .impossibleToday(previousSignMillis, requiredMinutes):
+            let prevHm = CheckInRuleEngine.formatMillisHm(previousSignMillis)
+            errorMessage = "上次打卡为 \(prevHm)，距今日截止已不足\(CheckInRuleEngine.formatDurationShort(requiredMinutes))；如上次记录时间偏晚，可点击上一条的「校准时间」修正"
+
+        case let .pastWindow(periodName, rangeText):
+            if ruleCfg.resolvedMode() == .periodInterval && !slot.impossibleToday {
+                captchaBackdateBeforeMillis = slot.latestDeadlineMillis
+                captchaPeriodIndex = periodIndex
+                showCaptcha = true
+            } else {
+                errorMessage = "「\(periodName)」可打卡时间已过（\(rangeText)）"
+            }
+        }
     }
 
     func confirmPreSign() {
@@ -345,6 +419,7 @@ final class DakaViewModel: ObservableObject {
         let idx = preSignPeriodIndex
         showPreSignConfirm = false
         preSignPeriodIndex = -1
+        captchaBackdateBeforeMillis = nil
         captchaPeriodIndex = idx
         showCaptcha = true
     }
@@ -357,14 +432,15 @@ final class DakaViewModel: ObservableObject {
     func cancelCaptcha() {
         showCaptcha = false
         captchaPeriodIndex = -1
+        captchaBackdateBeforeMillis = nil
         isSubmittingSign = false
     }
 
-    func confirmManualSign(periodIndex: Int) {
+    func confirmManualSign(periodIndex: Int, customSignTimeMillis: Int64? = nil) {
         guard !isSubmittingSign else { return }
         isSubmittingSign = true
 
-        let result = manualSignManager.recordSign(periodIndex)
+        let result = manualSignManager.recordSign(periodIndex, customSignTimeMillis: customSignTimeMillis)
         switch result {
         case let .success(record):
             ReminderStateRepository.shared.markPeriodCompleted(periodIndex: record.periodIndex)
@@ -376,22 +452,96 @@ final class DakaViewModel: ObservableObject {
             signHistory = manualSignManager.getHistoryEntries(limit: 30)
             showCaptcha = false
             captchaPeriodIndex = -1
+            captchaBackdateBeforeMillis = nil
             isSubmittingSign = false
             errorMessage = nil
-            showToast("打卡确认成功")
+
+            if checkInRuleConfig.effectiveMinIntervalMinutes() > 0,
+               let nextUnlock = manualSignRecords
+                .first(where: { !$0.completed && !$0.impossibleToday && !$0.missedWindow && $0.periodIndex > record.periodIndex })?
+                .earliestAllowedSignMillis {
+                let unlockHm = CheckInRuleEngine.formatMillisHm(nextUnlock)
+                showToast("打卡确认成功 · 下次最早 \(unlockHm) 可打")
+            } else {
+                showToast("打卡确认成功")
+            }
+
             Task {
                 await NotificationScheduler.shared.cancelTodayNotificationsForPeriod(periodIndex: record.periodIndex)
                 await NotificationScheduler.shared.rescheduleAll()
             }
         case let .failure(error):
-            showCaptcha = false
-            captchaPeriodIndex = -1
             isSubmittingSign = false
-            errorMessage = error.localizedDescription
+            if case ManualSignManager.SignError.validationFailed = error {
+                // 保持算术验证码窗口不关闭，方便用户直接修改 HH:mm 重试
+                errorMessage = error.localizedDescription
+            } else {
+                showCaptcha = false
+                captchaPeriodIndex = -1
+                captchaBackdateBeforeMillis = nil
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
-    // MARK: - 打卡时间段设置
+    func dismissCooldownGuard() {
+        cooldownGuardInfo = nil
+    }
+
+    func openCalibrateSignTime(periodIndex: Int) {
+        cooldownGuardInfo = nil
+        if let rec = manualSignRecords.first(where: { $0.periodIndex == periodIndex && $0.completed }) {
+            calibratingRecord = rec
+        }
+    }
+
+    func dismissCalibrateSignTime() {
+        calibratingRecord = nil
+    }
+
+    func confirmCalibrateSignTime(periodIndex: Int, newSignTimeMillis: Int64) {
+        let result = manualSignManager.updateCompletedSignTime(periodIndex, newSignTimeMillis: newSignTimeMillis)
+        switch result {
+        case .success:
+            calibratingRecord = nil
+            reloadAll()
+            let hm = CheckInRuleEngine.formatMillisHm(newSignTimeMillis)
+            showToast("已校准打卡时间为 \(hm)，后续提醒已重算")
+            Task {
+                await NotificationScheduler.shared.rescheduleAll()
+            }
+        case let .failure(err):
+            errorMessage = err.localizedDescription
+        }
+    }
+
+    // MARK: - 打卡规则与时间段设置
+
+    func saveCheckInRuleConfig(_ config: CheckInRuleConfig, autoWidePeriodsIfDefault: Bool = false) {
+        let clean = config.sanitized()
+        settingsRepo.checkInRuleConfig = clean
+        checkInRuleConfig = clean
+        if autoWidePeriodsIfDefault && clean.resolvedMode() == .periodInterval {
+            let currentPeriods = timePeriodSettings.getAllPeriods()
+            if CheckInRuleConfig.isDefaultOrLegacyWidePeriods(currentPeriods) {
+                timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+            }
+        }
+        reloadAll()
+        showToast("已切换规则：\(clean.resolvedMode().displayName)")
+        Task {
+            await NotificationScheduler.shared.rescheduleAll()
+        }
+    }
+
+    func applyWideThreePeriodsPreset() {
+        timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+        reloadAll()
+        showToast("已套用早/中/晚极限时段（08:00-12:00 / 12:00-18:00 / 18:00-23:59）")
+        Task {
+            await NotificationScheduler.shared.rescheduleAll()
+        }
+    }
 
     func editPeriod(_ period: TimePeriodSettings.PeriodConfig) {
         editingPeriod = period
@@ -420,10 +570,14 @@ final class DakaViewModel: ObservableObject {
     }
 
     func resetPeriodsToDefault() {
-        timePeriodSettings.resetToDefault()
+        if checkInRuleConfig.resolvedMode() == .periodInterval {
+            timePeriodSettings.replaceAllPeriods(CheckInRuleConfig.WIDE_THREE_PERIODS)
+        } else {
+            timePeriodSettings.resetToDefault()
+        }
         manualSignManager.resetNow()
         reloadAll()
-        showToast("已重置为默认时间段")
+        showToast("已重置时间段并清空今日记录")
         Task {
             await NotificationScheduler.shared.rescheduleAll()
         }

@@ -240,9 +240,14 @@ struct SettingsScreen: View {
                     }
                 )
 
-                // 5. 时间段设置
+                // 5. 打卡规则与时间段设置
                 TimePeriodSettingsCardView(
+                    ruleConfig: viewModel.checkInRuleConfig,
                     periods: viewModel.timePeriods,
+                    onSaveRuleConfig: { cfg, autoWide in
+                        viewModel.saveCheckInRuleConfig(cfg, autoWidePeriodsIfDefault: autoWide)
+                    },
+                    onApplyWidePreset: { viewModel.applyWideThreePeriodsPreset() },
                     onEditPeriod: { viewModel.editPeriod($0) },
                     onResetToDefault: { viewModel.resetPeriodsToDefault() },
                     onAddPeriod: { viewModel.addPeriod() },

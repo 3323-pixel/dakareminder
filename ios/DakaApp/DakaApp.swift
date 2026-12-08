@@ -216,11 +216,9 @@ struct DakaApp: App {
                             await viewModel.refreshCapabilityAndSchedule()
                         }
                     } else if newPhase == .background {
-                        let periods = TimePeriodSettings.shared.getAllPeriods()
-                        let completed = Set(ManualSignManager.shared.getTodayRecords().filter(\.completed).map(\.periodStableId))
+                        let resolvedSlots = ManualSignManager.shared.resolveTodaySlots()
                         NotificationScheduler.shared.scheduleBackgroundTasks(
-                            periods: periods,
-                            completedStableIds: completed
+                            resolvedSlots: resolvedSlots
                         )
                     }
                 }

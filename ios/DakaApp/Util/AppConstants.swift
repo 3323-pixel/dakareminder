@@ -2,8 +2,8 @@ import Foundation
 
 enum AppConstants {
     static let CHECK_INTERVAL_MINUTES = 15
-    static let APP_VERSION = "1.12"
-    static let APP_BUILD = "15"
+    static let APP_VERSION = "1.15"
+    static let APP_BUILD = "16"
     static let BG_REFRESH_TASK_ID = "com.dakareminder.app.refresh"
     static let BG_GUARDIAN_TASK_ID = "com.dakareminder.app.guardian"
     static let PRIVACY_POLICY_URL = "https://remind.332310086.xyz/privacy.html"

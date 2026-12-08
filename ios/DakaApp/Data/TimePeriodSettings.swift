@@ -166,6 +166,25 @@ final class TimePeriodSettings {
         persist(Self.DEFAULT_PERIODS)
     }
 
+    func replaceAllPeriods(_ newPeriods: [PeriodConfig]) {
+        let normalized = Array(newPeriods.prefix(Self.MAX_PERIODS))
+            .sorted {
+                if $0.startHour != $1.startHour { return $0.startHour < $1.startHour }
+                return $0.startMinute < $1.startMinute
+            }
+            .enumerated()
+            .map { idx, item -> PeriodConfig in
+                var copy = item
+                copy.index = idx
+                return copy
+            }
+        if normalized.isEmpty {
+            persist(Self.DEFAULT_PERIODS)
+        } else {
+            persist(normalized)
+        }
+    }
+
     func createNewPeriodConfig() -> PeriodConfig? {
         let periods = getAllPeriods()
         guard periods.count < Self.MAX_PERIODS else { return nil }

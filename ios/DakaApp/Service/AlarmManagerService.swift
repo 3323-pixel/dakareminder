@@ -282,6 +282,19 @@ final class AlarmManagerService: NSObject, ObservableObject, AVAudioPlayerDelega
     }
 
     func openSignAppAndFinish(periodIndex: Int, onErrorMessage: @escaping (String) -> Void) {
+        if periodIndex >= 0 {
+            let now = Date()
+            let nowMs = DateUtils.millis(now)
+            let slots = ManualSignManager.shared.resolveTodaySlots(now: now)
+            if let slot = slots.first(where: { $0.index == periodIndex }),
+               let earliest = slot.earliestAllowedSignMillis,
+               nowMs < earliest {
+                let unlockHm = CheckInRuleEngine.formatMillisHm(earliest)
+                stopAlarm(recordDismiss: true, periodIndex: periodIndex)
+                onErrorMessage("未满间隔要求，最早 \(unlockHm) 后可打卡，请勿提前操作")
+                return
+            }
+        }
         let signApp = SettingsRepository.shared.signApp
         if signApp.isManualOnly {
             recordExternalLaunch(periodIndex: periodIndex, platformName: "官方平台")

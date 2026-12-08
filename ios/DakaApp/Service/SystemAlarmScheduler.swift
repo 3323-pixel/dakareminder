@@ -248,7 +248,7 @@ final class SystemAlarmScheduler {
         let now = Date()
         let effectivePeriodIndex: Int = {
             if periodIndex >= 0 { return periodIndex }
-            return TimePeriodSettings.shared.getCurrentPeriod(at: now)?.index ?? -1
+            return ManualSignManager.shared.getActiveSlotForReminder(at: now)?.index ?? -1
         }()
 
         await MainActor.run {
@@ -371,19 +371,19 @@ final class SystemAlarmScheduler {
         #endif
     }
 
-    /// 同步调度 iOS 26 系统级闹钟（含时段起点、当日未完成时段的间隔补提醒及近期日程）
+    /// 同步调度 iOS 26 系统级闹钟（兼容固定时段、早中晚+间隔、全天按次，含 4 小时冷却期避让与 30/15/5 分钟极限冲刺闹钟）
     func syncSystemAlarms(
-        periods: [TimePeriodSettings.PeriodConfig],
-        completedStableIds: Set<String>,
+        resolvedSlots: [CheckInRuleEngine.ResolvedSlot],
+        ruleConfig: CheckInRuleConfig,
         intervalMinutes: Int,
         tempReminders: [TemporaryReminder],
         now: Date = Date()
     ) async -> Int {
-        let completedPeriodIndices = Set(
-            periods.filter { completedStableIds.contains($0.stableId) }.map(\.index)
+        let inactiveOrCompletedIndices = Set(
+            resolvedSlots.filter { $0.completed || $0.impossibleToday || $0.missedWindow }.map(\.index)
         )
         cancelAllScheduledSystemAlarms(
-            preservingCountdownForUncompleted: SettingsRepository.shared.isRemindersEnabled ? completedPeriodIndices : nil
+            preservingCountdownForUncompleted: SettingsRepository.shared.isRemindersEnabled ? inactiveOrCompletedIndices : nil
         )
 
         guard SettingsRepository.shared.isRemindersEnabled else { return 0 }
@@ -402,82 +402,169 @@ final class SystemAlarmScheduler {
             var trackedMetas = loadTrackedMetas()
             let activeCountdownPeriodIndices = Set(trackedMetas.map(\.periodIndex))
             let allWeekdays: [Locale.Weekday] = [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday]
+            let mode = ruleConfig.resolvedMode()
+            let nowMs = DateUtils.millis(now)
+            let maxSystemAlarmBudget = 24
 
-            // 1. 每个打卡时段的系统闹钟
-            for period in periods {
-                let isCompletedToday = completedStableIds.contains(period.stableId)
-                let startToday = DateUtils.combine(date: now, hour: period.startHour, minute: period.startMinute, second: 0)
-                let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
+            // 1. 每个打卡时段/次数的系统闹钟
+            for slot in resolvedSlots where trackedMetas.count < maxSystemAlarmBudget {
+                let isCompletedToday = slot.completed
+                let isInactiveToday = slot.completed || slot.impossibleToday || slot.missedWindow
+                let baseStartToday = DateUtils.combine(date: now, hour: slot.baseStartHour, minute: slot.baseStartMinute, second: 0)
+                let baseStartMs = DateUtils.millis(baseStartToday)
+                let exactStartToday = DateUtils.dateFromMillis(slot.exactStartTriggerMillis)
+                let endToday = DateUtils.dateFromMillis(slot.latestDeadlineMillis)
 
-                if isCompletedToday && now < startToday {
-                    // 今日已“提前确认”且尚未到点：跳过今日，调度明日固定时间闹钟
-                    if let tomorrow = DateUtils.calendar.date(byAdding: .day, value: 1, to: startToday) {
-                        if let id = await scheduleSingleSystemAlarm(
-                            title: "打卡提醒 · \(period.name)",
-                            schedule: .fixed(tomorrow),
-                            snoozeMinutes: intervalMinutes,
-                            periodIndex: period.index
-                        ) {
-                            trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: period.index, reminderId: "", isRepeatingDaily: false))
-                        }
+                // 判断是否可以安全挂载每日循环（relative weekly）：
+                // 若当前尚未到今日 baseStart，但今日已完成、已失效、处于全天按次后续槽位或因 4 小时间隔延后，
+                // 则绝对不能在此时挂载今日会提前误响的 relative 循环闹钟，而是改为明日 fixed + 今日解锁时刻 fixed！
+                let canAttachDailyRelativeNow: Bool = {
+                    if now >= baseStartToday {
+                        return true
                     }
-                } else {
-                    // 每日循环系统闹钟（永不过期）
-                    let relTime = Alarm.Schedule.Relative.Time(hour: period.startHour, minute: period.startMinute)
+                    if isInactiveToday {
+                        return false
+                    }
+                    if mode == .flexibleQuota && slot.index > 0 {
+                        return false
+                    }
+                    if slot.exactStartTriggerMillis > baseStartMs {
+                        return false
+                    }
+                    return true
+                }()
+
+                if canAttachDailyRelativeNow {
+                    let relTime = Alarm.Schedule.Relative.Time(hour: slot.baseStartHour, minute: slot.baseStartMinute)
                     let relSchedule = Alarm.Schedule.relative(.init(time: relTime, repeats: .weekly(allWeekdays)))
                     if let id = await scheduleSingleSystemAlarm(
-                        title: "打卡提醒 · \(period.name)",
+                        title: "打卡提醒 · \(slot.name)",
                         schedule: relSchedule,
                         snoozeMinutes: intervalMinutes,
-                        periodIndex: period.index
+                        periodIndex: slot.index
                     ) {
-                        trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: period.index, reminderId: "", isRepeatingDaily: true))
+                        trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: true))
+                    }
+                } else {
+                    if let tomorrowBase = DateUtils.calendar.date(byAdding: .day, value: 1, to: baseStartToday),
+                       trackedMetas.count < maxSystemAlarmBudget {
+                        if let id = await scheduleSingleSystemAlarm(
+                            title: "打卡提醒 · \(slot.name)",
+                            schedule: .fixed(tomorrowBase),
+                            snoozeMinutes: intervalMinutes,
+                            periodIndex: slot.index
+                        ) {
+                            trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: false))
+                        }
                     }
 
-                    // 若当前正处于该未完成时段内（或即将进入），补充后续每 N 分钟追呼与结束前15分钟兜底系统闹钟
-                    if !isCompletedToday && endToday > now && !activeCountdownPeriodIndices.contains(period.index) {
-                        var nextFollowUpDate: Date
-                        if now >= startToday {
-                            let state = ReminderStateRepository.shared.getPeriodState(periodIndex: period.index, date: now)
-                            let nextMs = FollowUpTiming.nextTriggerMillis(
-                                nowMillis: DateUtils.millis(now),
-                                intervalMinutes: intervalMinutes,
-                                lastRemindedAt: state.lastRemindedAt
-                            )
-                            nextFollowUpDate = DateUtils.dateFromMillis(nextMs)
-                        } else {
-                            nextFollowUpDate = startToday.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+                    let allowTodayDynamicStart = !isInactiveToday && !(mode == .flexibleQuota && slot.waitingPreviousSlotName != nil)
+                    if allowTodayDynamicStart &&
+                        exactStartToday > now.addingTimeInterval(5) &&
+                        exactStartToday < endToday &&
+                        trackedMetas.count < maxSystemAlarmBudget {
+                        let startTitle = (mode != .fixed && slot.index > 0 && slot.earliestAllowedSignMillis != nil)
+                            ? "打卡提醒 · \(slot.name)已满间隔"
+                            : "打卡提醒 · \(slot.name)"
+                        if let id = await scheduleSingleSystemAlarm(
+                            title: startTitle,
+                            schedule: .fixed(exactStartToday),
+                            snoozeMinutes: intervalMinutes,
+                            periodIndex: slot.index
+                        ) {
+                            trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: false))
                         }
+                    }
+                }
 
-                        // 最多为每个未完成时段安排后续 2 个间隔补提醒（防止触碰 AlarmKit 数量上限）
-                        var scheduledFollowUps: [Date] = []
-                        while scheduledFollowUps.count < 2 && nextFollowUpDate < endToday {
-                            if nextFollowUpDate > now.addingTimeInterval(5) {
+                // 当日未完成且可达槽位：优先排入 30/15/5 分钟极限冲刺系统闹钟，再补最多 2 个间隔追呼闹钟
+                let allowTodayFollowUps = !isCompletedToday &&
+                    !slot.impossibleToday &&
+                    !slot.missedWindow &&
+                    !(mode == .flexibleQuota && slot.waitingPreviousSlotName != nil) &&
+                    endToday > now &&
+                    !activeCountdownPeriodIndices.contains(slot.index)
+
+                if allowTodayFollowUps {
+                    var reservedDates: [Date] = [exactStartToday]
+
+                    if mode != .fixed && ruleConfig.urgentDeadlineAlertEnabled && slot.survivalDeadlineMillis > nowMs {
+                        let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(slot.survivalDeadlineMillis)
+                        // 优先确保 15分、5分、30分 冲刺强提醒写入系统闹钟
+                        for leadMin in [15, 5, 30] where trackedMetas.count < maxSystemAlarmBudget {
+                            let warnMs = slot.survivalDeadlineMillis - Int64(leadMin) * 60_000
+                            guard warnMs >= slot.exactStartTriggerMillis,
+                                  warnMs < slot.latestDeadlineMillis,
+                                  warnMs > nowMs + 5_000 else { continue }
+                            let warnDate = DateUtils.dateFromMillis(warnMs)
+                            let collides = reservedDates.contains { abs($0.timeIntervalSince(warnDate)) <= 45 }
+                            if !collides {
                                 if let id = await scheduleSingleSystemAlarm(
-                                    title: "\(period.name)未确认打卡",
-                                    schedule: .fixed(nextFollowUpDate),
-                                    snoozeMinutes: intervalMinutes,
-                                    periodIndex: period.index
+                                    title: "极限预警 · \(slot.name)最晚\(limHm)",
+                                    schedule: .fixed(warnDate),
+                                    snoozeMinutes: 5,
+                                    periodIndex: slot.index
                                 ) {
-                                    trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: period.index, reminderId: "", isRepeatingDaily: false))
-                                    scheduledFollowUps.append(nextFollowUpDate)
+                                    trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: false))
+                                    reservedDates.append(warnDate)
                                 }
                             }
-                            nextFollowUpDate = nextFollowUpDate.addingTimeInterval(TimeInterval(intervalMinutes * 60))
                         }
+                    }
 
+                    var nextFollowUpDate: Date
+                    if now >= exactStartToday {
+                        let state = ReminderStateRepository.shared.getPeriodState(periodIndex: slot.index, date: now)
+                        var nextMs = FollowUpTiming.nextTriggerMillis(
+                            nowMillis: nowMs,
+                            intervalMinutes: intervalMinutes,
+                            lastRemindedAt: state.lastRemindedAt
+                        )
+                        if nextMs >= slot.latestDeadlineMillis && (slot.latestDeadlineMillis - nowMs) > 45_000 {
+                            nextMs = max(nowMs + 30_000, slot.latestDeadlineMillis - 90_000)
+                        }
+                        nextFollowUpDate = DateUtils.dateFromMillis(nextMs)
+                    } else {
+                        var cand = exactStartToday.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+                        if cand >= endToday && endToday.timeIntervalSince(exactStartToday) > 120 {
+                            cand = endToday.addingTimeInterval(-90)
+                        }
+                        nextFollowUpDate = cand
+                    }
+
+                    var scheduledFollowUps = 0
+                    while scheduledFollowUps < 2 && nextFollowUpDate < endToday && trackedMetas.count < (maxSystemAlarmBudget - 2) {
+                        if nextFollowUpDate > now.addingTimeInterval(5) {
+                            let collides = reservedDates.contains { abs($0.timeIntervalSince(nextFollowUpDate)) <= 55 }
+                            if !collides {
+                                if let id = await scheduleSingleSystemAlarm(
+                                    title: "\(slot.name)未确认打卡",
+                                    schedule: .fixed(nextFollowUpDate),
+                                    snoozeMinutes: intervalMinutes,
+                                    periodIndex: slot.index
+                                ) {
+                                    trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: false))
+                                    reservedDates.append(nextFollowUpDate)
+                                    scheduledFollowUps += 1
+                                }
+                            }
+                        }
+                        nextFollowUpDate = nextFollowUpDate.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+                    }
+
+                    if mode == .fixed && trackedMetas.count < maxSystemAlarmBudget {
                         let lastCallDate = endToday.addingTimeInterval(-15 * 60)
-                        let collidesExisting = scheduledFollowUps.contains { abs($0.timeIntervalSince(lastCallDate)) <= 60 }
-                        if (period.endTotalMinutes - period.startTotalMinutes) >= 15 &&
+                        let collidesExisting = reservedDates.contains { abs($0.timeIntervalSince(lastCallDate)) <= 60 }
+                        if endToday.timeIntervalSince(exactStartToday) >= 15 * 60 &&
                             lastCallDate > now.addingTimeInterval(5) &&
                             !collidesExisting {
                             if let id = await scheduleSingleSystemAlarm(
-                                title: "\(period.name)剩15分钟结束",
+                                title: "\(slot.name)剩15分钟结束",
                                 schedule: .fixed(lastCallDate),
                                 snoozeMinutes: 5,
-                                periodIndex: period.index
+                                periodIndex: slot.index
                             ) {
-                                trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: period.index, reminderId: "", isRepeatingDaily: false))
+                                trackedMetas.append(TrackedAlarmMeta(alarmId: id.uuidString, periodIndex: slot.index, reminderId: "", isRepeatingDaily: false))
                             }
                         }
                     }

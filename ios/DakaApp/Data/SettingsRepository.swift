@@ -178,6 +178,7 @@ final class SettingsRepository {
         static let remindersDisabled = "settings_reminders_disabled"
         static let backgroundEnhancementDisabled = "settings_bg_enhancement_disabled"
         static let systemRemindersSyncEnabled = "settings_system_reminders_sync_enabled"
+        static let checkInRuleConfig = "settings_check_in_rule_config_v1"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -197,6 +198,22 @@ final class SettingsRepository {
     var systemRemindersSyncEnabled: Bool {
         get { isRemindersEnabled && defaults.bool(forKey: Keys.systemRemindersSyncEnabled) }
         set { defaults.set(newValue, forKey: Keys.systemRemindersSyncEnabled) }
+    }
+
+    var checkInRuleConfig: CheckInRuleConfig {
+        get {
+            guard let data = defaults.data(forKey: Keys.checkInRuleConfig),
+                  let decoded = try? JSONDecoder().decode(CheckInRuleConfig.self, from: data) else {
+                return CheckInRuleConfig()
+            }
+            return decoded.sanitized()
+        }
+        set {
+            let clean = newValue.sanitized()
+            if let data = try? JSONEncoder().encode(clean) {
+                defaults.set(data, forKey: Keys.checkInRuleConfig)
+            }
+        }
     }
 
     var signApp: SignAppOption {

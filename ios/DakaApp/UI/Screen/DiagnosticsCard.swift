@@ -129,7 +129,7 @@ struct DiagnosticsCardView: View {
 
                     diagActionButton("一键自测(闹钟链路)") {
                         let now = Date()
-                        if let current = TimePeriodSettings.shared.getCurrentPeriod(at: now) {
+                        if let current = ManualSignManager.shared.getActiveSlotForReminder(at: now) {
                             DiagnosticsStore.shared.recordSelfTest("自测：触发补提醒链路 period=\(current.index)")
                             Task {
                                 await NotificationScheduler.shared.checkAndNotifyPeriod(
@@ -140,8 +140,8 @@ struct DiagnosticsCardView: View {
                             }
                             viewModel.showToast("已触发自测（补提醒链路）")
                         } else {
-                            DiagnosticsStore.shared.recordSelfTest("自测：当前不在时段，未触发正式闹钟以免改写调度")
-                            viewModel.showToast("当前不在打卡时段，请用「强提醒弹窗」自测")
+                            DiagnosticsStore.shared.recordSelfTest("自测：当前不在可打卡时段或冷却中，未触发正式闹钟")
+                            viewModel.showToast("当前不在有效可打时段，请用「强提醒弹窗」自测")
                         }
                         refreshDiagnostics()
                     }
@@ -258,11 +258,11 @@ struct DiagnosticsCardView: View {
         let now = Date()
         snapshot = DiagnosticsStore.shared.getSnapshot()
         currentTimeText = DateUtils.clockFormatter.string(from: now)
-        let periods = TimePeriodSettings.shared.getAllPeriods()
-        periodsText = periods.isEmpty
+        let slots = ManualSignManager.shared.resolveTodaySlots(now: now)
+        periodsText = slots.isEmpty
             ? "无"
-            : periods.map { "\($0.index):\($0.name) \($0.getTimeRange())" }.joined(separator: " | ")
-        if let current = TimePeriodSettings.shared.getCurrentPeriod(at: now) {
+            : slots.map { "\($0.index):\($0.name) \($0.effectiveTimeRange())" }.joined(separator: " | ")
+        if let current = slots.first(where: { $0.isActiveForReminder(nowMillis: DateUtils.millis(now)) }) {
             currentPeriodText = "\(current.index):\(current.name)"
             currentPeriodStateText = ReminderStateRepository.shared.getPeriodStateSummary(periodIndex: current.index)
         } else {

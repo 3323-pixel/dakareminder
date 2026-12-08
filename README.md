@@ -27,7 +27,7 @@
 - **支持系统**：Android 10+（内置在线更新，自动校验 SHA-256 与发布签名，后续升级无需重新找安装包）
 - **本地自行构建**：`./gradlew assembleRelease`
 
-### iOS 版（原生 SwiftUI + iOS 26 `AlarmKit`）
+### iOS 版（v1.15 · 原生 SwiftUI + iOS 26 `AlarmKit`）
 - **工程目录**：`ios/DakaApp.xcodeproj`（使用 Xcode 打开构建，建议正式开发者证书或 TestFlight 安装避免个人证书 7 天过期）
 - **系统支持**：iOS 16+；在 **iOS 26+** 上原生接入系统级 `AlarmKit` 锁屏闹钟，支持突破静音键与专注模式稳定响铃。
 

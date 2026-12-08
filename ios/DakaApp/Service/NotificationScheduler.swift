@@ -2,13 +2,13 @@ import BackgroundTasks
 import Foundation
 import UserNotifications
 
-/// 四重立体防漏调度核心（升级版）：
+/// 四重立体防漏调度核心（v1.15 升级版，支持固定时段 / 早中晚+间隔 / 全天按次 + 30/15/5 分钟极限冲刺预警）：
 /// 1) iOS 26 AlarmKit 系统级闹钟（突破静音开关与专注模式、锁屏全屏弹窗）；
 /// 2) UNUserNotificationCenter 双视界调度：
-///    - 永不过期每日循环锚点（repeats: true，即使数周不打开 App 也每天准点响）；
-///    - 未来 30 小时全时段每 N 分钟高密补提醒网格（跨夜睡觉错过首响也会在次日每 15 分钟持续追呼）；
-///    - 近期关键节点 3 连波（T+0s / T+30s / T+60s）接力响铃，突破 iOS 单条通知 30 秒声音上限，实现锁屏连续响铃 90 秒；
-/// 3) KeepAliveAudioService 后台静音混音保活守卫（秒级触发完整 alarm.mp3 外放 + 准点发送 Server酱）；
+///    - 永不过期每日循环锚点（repeats: true，智能避让当日 <4 小时冷却期防误响）；
+///    - 未来 30 小时全时段高密补提醒网格 + 最晚极限前 30/15/5 分钟三级强预警；
+///    - 非 AlarmKit 机型近期关键节点 3 连波（T+0s / T+30s / T+60s）接力响铃；
+/// 3) BGAppRefreshTask 后台巡检 + Server酱守护人极限前 15 分钟预警；
 /// 4) EventKit 系统“提醒事项”可选同步兜底。
 final class NotificationScheduler {
     static let shared = NotificationScheduler()
@@ -114,17 +114,20 @@ final class NotificationScheduler {
         }
 
         ManualSignManager.shared.checkAndResetIfNewDay(now: now)
+        let nowMs = DateUtils.millis(now)
+        let ruleConfig = SettingsRepository.shared.checkInRuleConfig
+        let mode = ruleConfig.resolvedMode()
         let periods = TimePeriodSettings.shared.getAllPeriods()
-        let records = ManualSignManager.shared.getTodayRecords(now: now)
-        let completedStableIds = Set(records.filter(\.completed).map(\.periodStableId))
+        let resolvedToday = ManualSignManager.shared.resolveTodaySlots(now: now)
+        let baseSlots = CheckInRuleEngine.getBaseSlots(config: ruleConfig, configuredPeriods: periods)
         let intervalMinutes = max(SettingsRepository.shared.checkIntervalMinutes, AppConstants.CHECK_INTERVAL_MINUTES)
         let guardianEnabled = SettingsRepository.shared.guardianEnabled
         let tempReminders = TemporaryReminderStore.shared.getAll(now: now)
 
         // 同步第 1 层：iOS 26 原生系统闹钟 (AlarmKit)
         let alarmKitCount = await SystemAlarmScheduler.shared.syncSystemAlarms(
-            periods: periods,
-            completedStableIds: completedStableIds,
+            resolvedSlots: resolvedToday,
+            ruleConfig: ruleConfig,
             intervalMinutes: intervalMinutes,
             tempReminders: tempReminders,
             now: now
@@ -132,8 +135,8 @@ final class NotificationScheduler {
 
         // 同步第 4 层：系统「提醒事项」双保险（若用户已开启）
         EventKitSyncService.shared.syncTodayPeriodsIfEnabled(
-            periods: periods,
-            completedStableIds: completedStableIds,
+            resolvedSlots: resolvedToday,
+            ruleConfig: ruleConfig,
             now: now
         )
 
@@ -151,17 +154,14 @@ final class NotificationScheduler {
         var scheduledCount = 0
         let maxBudget = 61 // 严格小于 iOS 系统 64 上限，预留 3 个槽位给即时唤醒和 10 秒测试
         var followUpNotes: [String] = []
-        // 当 iOS 26 AlarmKit 已授权且成功注册系统闹钟时，由 AlarmKit 独占锁屏响铃声，
-        // 本地通知转为无声横幅卡并关闭 30s/60s 接力波，避免滑动关闭闹钟后通知铃声继续响！
         let alarmKitOwnsSound = SystemAlarmScheduler.shared.isAuthorized() && alarmKitCount > 0
 
-        // A. 临时日程提醒（单次固定时间 + 每周循环锚点，最多占 10 个槽位）
+        // A. 临时日程提醒（单次固定时间 + 每周循环锚点）
         for (tempIdx, reminder) in tempReminders.prefix(8).enumerated() where scheduledCount < maxBudget {
             if reminder.state == TemporaryReminder.STATE_COMPLETED || reminder.state == TemporaryReminder.STATE_MISSED {
                 continue
             }
             let body = Self.buildTempReminderMessage(content: reminder.content, location: reminder.location)
-            // 前 4 条未来日程已由 AlarmKit 接管发声，避免双响
             let tempCoveredByAlarmKit = alarmKitOwnsSound && tempIdx < 4
 
             if reminder.isWeekly() && !reminder.isSnoozed() && !reminder.isAlerting() {
@@ -174,7 +174,6 @@ final class NotificationScheduler {
 
                 for isoDay in reminder.weeklyDays where scheduledCount < maxBudget {
                     let shiftedIso = (((isoDay - 1 + dayShift) % 7) + 7) % 7 + 1
-                    // Apple Calendar weekday: 1=Sun, 2=Mon...7=Sat
                     let appleWeekday = shiftedIso == 7 ? 1 : (shiftedIso + 1)
                     var comps = DateComponents()
                     comps.weekday = appleWeekday
@@ -223,153 +222,413 @@ final class NotificationScheduler {
             }
         }
 
-        // B. 永不过期每日循环锚点（repeats: true）：每个时段仅占 2 个槽位（起点 + 结束前15分钟），确保哪怕一个月不打开 App 也每天准点响！
-        // 注意：若某时段今日已“提前确认”且今日尚未结束，则跳过今日的循环触发器，改由下方滚动网格从明天开始调度，避免今日误响！
+        // B. 永不过期每日循环锚点（repeats: true）：
+        // 在间隔模式下，若当前尚未到达今日 baseStart，但今日因 4 小时间隔延后/已完成/处于全天按次后续槽位，
+        // 则暂不挂载今日会误响的 repeats:true 起点锚点，改由下方滚动网格精确覆盖今日解锁点及未来多日基线！
         var permStartScheduledPeriodIndices: Set<Int> = []
-        for period in periods where scheduledCount < (maxBudget - 4) {
-            let isCompletedToday = completedStableIds.contains(period.stableId)
-            let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
+        var permLastCallScheduledPeriodIndices: Set<Int> = []
 
-            if !(isCompletedToday && now < endToday) {
-                // 每日时段起点永久循环提醒
+        for slot in resolvedToday where scheduledCount < (maxBudget - 6) {
+            let baseStartToday = DateUtils.combine(date: now, hour: slot.baseStartHour, minute: slot.baseStartMinute, second: 0)
+            let baseStartMs = DateUtils.millis(baseStartToday)
+            let endToday = DateUtils.dateFromMillis(slot.latestDeadlineMillis)
+            let isInactiveToday = slot.completed || slot.impossibleToday || slot.missedWindow
+
+            let canInstallPermStart: Bool = {
+                if mode == .fixed {
+                    return !(slot.completed && now < endToday)
+                }
+                if now >= baseStartToday {
+                    return true
+                }
+                if isInactiveToday { return false }
+                if mode == .flexibleQuota && slot.index > 0 { return false }
+                return slot.exactStartTriggerMillis <= baseStartMs
+            }()
+
+            if canInstallPermStart {
                 var startComps = DateComponents()
-                startComps.hour = period.startHour
-                startComps.minute = period.startMinute
+                startComps.hour = slot.baseStartHour
+                startComps.minute = slot.baseStartMinute
                 startComps.second = 0
-                let startMsg = "\(period.name)打卡时段（\(period.getTimeRange())）已开始，请去官方平台打卡后回到本 App 确认"
+
+                let startMsg: String
+                if mode != .fixed && slot.fullTargetSurvivalMillis > 0 {
+                    let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(slot.fullTargetSurvivalMillis)
+                    startMsg = "请及时完成「\(slot.name)」（最晚极限 \(limHm)），完成后回本应用验证确认"
+                } else {
+                    startMsg = "\(slot.name)打卡时段（\(slot.baseTimeRange())）已开始，请去官方平台打卡后回到本 App 确认"
+                }
+
                 let startContent = makeContent(
-                    title: "打卡提醒 · \(period.name)",
+                    title: "打卡提醒 · \(slot.name)",
                     body: startMsg,
                     category: Self.CATEGORY_PERIOD_ALARM,
                     userInfo: [
                         "type": "PERIOD_START",
-                        "period_index": period.index,
-                        "period_name": period.name,
+                        "period_index": slot.index,
+                        "period_name": slot.name,
                         "title": "打卡提醒",
                         "message": startMsg
                     ],
                     silent: alarmKitOwnsSound
                 )
                 let startReq = UNNotificationRequest(
-                    identifier: "daka_perm_start_p\(period.index)",
+                    identifier: "daka_perm_start_p\(slot.index)",
                     content: startContent,
                     trigger: UNCalendarNotificationTrigger(dateMatching: startComps, repeats: true)
                 )
                 try? await center.add(startReq)
-                permStartScheduledPeriodIndices.insert(period.index)
+                permStartScheduledPeriodIndices.insert(slot.index)
                 scheduledCount += 1
+            }
 
-                // 每日结束前 15 分钟兜底永久循环提醒
-                let durationMin = period.endTotalMinutes - period.startTotalMinutes
-                if durationMin > 15 && scheduledCount < maxBudget {
-                    let lastCallTotal = period.endTotalMinutes - 15
+            // 每日极限前 / 结束前 15 分钟永久循环兜底提醒
+            let fullSurvHm = CheckInRuleEngine.hourMinute(fromMillis: slot.fullTargetSurvivalMillis)
+            let fullSurvTotalMin = fullSurvHm.hour * 60 + fullSurvHm.minute
+            let baseStartTotalMin = slot.baseStartHour * 60 + slot.baseStartMinute
+            if fullSurvTotalMin - baseStartTotalMin > 15 && scheduledCount < (maxBudget - 4) {
+                let lastCallTotal = fullSurvTotalMin - 15
+                let lcToday = DateUtils.combine(date: now, hour: lastCallTotal / 60, minute: lastCallTotal % 60, second: 0)
+                let lcTodayMs = DateUtils.millis(lcToday)
+
+                let canInstallPermLastCall: Bool = {
+                    if mode == .fixed {
+                        return canInstallPermStart
+                    }
+                    if !ruleConfig.urgentDeadlineAlertEnabled && !guardianEnabled {
+                        return false
+                    }
+                    if now >= lcToday {
+                        return true
+                    }
+                    if isInactiveToday { return false }
+                    if mode == .flexibleQuota && slot.waitingPreviousSlotName != nil { return false }
+                    return slot.survivalDeadlineMillis == slot.fullTargetSurvivalMillis && lcTodayMs >= slot.exactStartTriggerMillis
+                }()
+
+                if canInstallPermLastCall {
                     var lcComps = DateComponents()
                     lcComps.hour = lastCallTotal / 60
                     lcComps.minute = lastCallTotal % 60
                     lcComps.second = 0
-                    let lcMsg = guardianEnabled
-                        ? "\(period.name)仅剩15分钟结束！若未完成确认将通知家属"
-                        : "\(period.name)打卡时段仅剩15分钟结束，请立即完成打卡确认！"
+
+                    let lcTitle: String
+                    let lcMsg: String
+                    if mode != .fixed {
+                        let built = CheckInRuleEngine.buildBaselineUrgentWarningMessage(
+                            slotName: slot.name,
+                            survivalDeadlineMillis: slot.fullTargetSurvivalMillis,
+                            leadMinutes: 15,
+                            totalSlots: baseSlots.count
+                        )
+                        lcTitle = built.title
+                        lcMsg = guardianEnabled ? "\(built.message)（若仍未完成将通知守护人）" : built.message
+                    } else {
+                        lcTitle = "紧急提醒 · \(slot.name)即将结束"
+                        lcMsg = guardianEnabled
+                            ? "\(slot.name)仅剩15分钟结束！若未完成确认将通知守护人"
+                            : "\(slot.name)打卡时段仅剩15分钟结束，请立即完成打卡确认！"
+                    }
+
                     let lcContent = makeContent(
-                        title: "紧急提醒 · \(period.name)即将结束",
+                        title: lcTitle,
                         body: lcMsg,
                         category: Self.CATEGORY_PERIOD_ALARM,
                         userInfo: [
-                            "type": guardianEnabled ? "GUARDIAN_CHECK" : "FOLLOW_UP",
-                            "period_index": period.index,
-                            "period_name": period.name,
-                            "title": "打卡提醒",
+                            "type": guardianEnabled ? "GUARDIAN_CHECK" : "URGENT_DEADLINE",
+                            "period_index": slot.index,
+                            "period_name": slot.name,
+                            "title": lcTitle,
                             "message": lcMsg
                         ],
                         silent: alarmKitOwnsSound
                     )
                     let lcReq = UNNotificationRequest(
-                        identifier: "daka_perm_lastcall_p\(period.index)",
+                        identifier: "daka_perm_lastcall_p\(slot.index)",
                         content: lcContent,
                         trigger: UNCalendarNotificationTrigger(dateMatching: lcComps, repeats: true)
                     )
                     try? await center.add(lcReq)
+                    permLastCallScheduledPeriodIndices.insert(slot.index)
                     scheduledCount += 1
                 }
             }
         }
 
-        // C. 收集未来 30 小时（含今天剩余时段 + 明天全天时段）的所有精确触发点，按时间先后排序分配剩余槽位
+        // C. 收集未来 30 小时（含今天动态冷却后窗口 + 30/15/5 分钟极限冲刺预警 + 明天基线）的所有精确触发点
+        enum CandidateKind {
+            case start
+            case followUp
+            case urgentDeadline(leadMinutes: Int)
+        }
+
         struct CandidateTrigger {
             let date: Date
             let dayOffset: Int
-            let period: TimePeriodSettings.PeriodConfig
-            let isStart: Bool
+            let slotIndex: Int
+            let slotName: String
+            let kind: CandidateKind
             let allowBurstWaves: Bool
+            let title: String
+            let message: String
         }
 
         var candidates: [CandidateTrigger] = []
         let horizonEnd = now.addingTimeInterval(30 * 3600)
+        let intervalSec = TimeInterval(intervalMinutes * 60)
 
-        for dayOffset in 0...1 {
-            guard let baseDay = DateUtils.calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
-            for period in periods {
-                let isCompletedToday = (dayOffset == 0) && completedStableIds.contains(period.stableId)
-                if isCompletedToday {
-                    if dayOffset == 0 {
-                        ReminderStateRepository.shared.clearNextFollowUp(periodIndex: period.index, now: now)
-                    }
-                    continue
-                }
+        // C1. 今日（dayOffset == 0）：严格遵循 CheckInRuleEngine 动态解锁时刻与实时倒推极限
+        for slot in resolvedToday {
+            if slot.completed || slot.impossibleToday || slot.missedWindow {
+                ReminderStateRepository.shared.clearNextFollowUp(periodIndex: slot.index, now: now)
+                continue
+            }
+            if mode == .flexibleQuota && slot.waitingPreviousSlotName != nil {
+                continue
+            }
 
-                let pStart = DateUtils.combine(date: baseDay, hour: period.startHour, minute: period.startMinute, second: 0)
-                let pEnd = DateUtils.combine(date: baseDay, hour: period.endHour, minute: period.endMinute, second: 0)
-                guard pEnd > now && pStart < horizonEnd else { continue }
+            let pStart = DateUtils.dateFromMillis(slot.exactStartTriggerMillis)
+            let pEnd = DateUtils.dateFromMillis(slot.latestDeadlineMillis)
+            guard pEnd > now && pStart < horizonEnd else { continue }
 
-                var slotDate = pStart
-                if dayOffset == 0 && now >= pStart && now < pEnd {
-                    let state = ReminderStateRepository.shared.getPeriodState(periodIndex: period.index, date: now)
-                    let nowMs = DateUtils.millis(now)
-                    let endMs = DateUtils.millis(pEnd)
-                    let restoredMs = FollowUpTiming.restoreTriggerMillis(
-                        nowMillis: nowMs,
-                        savedTriggerMillis: state.nextFollowUpAt,
-                        periodEndMillis: endMs
+            var urgentDatesToday: [Date] = []
+            if mode != .fixed && ruleConfig.urgentDeadlineAlertEnabled && slot.survivalDeadlineMillis > nowMs {
+                for leadMin in CheckInRuleEngine.DEADLINE_WARNING_LEAD_MINUTES {
+                    let warnMs = slot.survivalDeadlineMillis - Int64(leadMin) * 60_000
+                    guard warnMs >= slot.exactStartTriggerMillis,
+                          warnMs < slot.latestDeadlineMillis,
+                          warnMs > nowMs + 2_000 else { continue }
+
+                    let isDuplicatePerm15 = (leadMin == 15) &&
+                        permLastCallScheduledPeriodIndices.contains(slot.index) &&
+                        slot.survivalDeadlineMillis == slot.fullTargetSurvivalMillis
+                    let warnDate = DateUtils.dateFromMillis(warnMs)
+                    urgentDatesToday.append(warnDate)
+                    if isDuplicatePerm15 { continue }
+
+                    let built = CheckInRuleEngine.buildAlarmTitleAndMessage(
+                        targetSlot: slot,
+                        allSlots: resolvedToday,
+                        ruleCfg: ruleConfig,
+                        nowMillis: warnMs
                     )
-                    let nextMs = restoredMs > 0
-                        ? restoredMs
-                        : FollowUpTiming.nextTriggerMillis(
-                            nowMillis: nowMs,
-                            intervalMinutes: intervalMinutes,
-                            lastRemindedAt: state.lastRemindedAt
+                    candidates.append(
+                        CandidateTrigger(
+                            date: warnDate,
+                            dayOffset: 0,
+                            slotIndex: slot.index,
+                            slotName: slot.name,
+                            kind: .urgentDeadline(leadMinutes: leadMin),
+                            allowBurstWaves: true,
+                            title: "\(built.title) · \(slot.name)",
+                            message: built.message
                         )
-                    slotDate = DateUtils.dateFromMillis(nextMs)
+                    )
                 }
+            }
 
-                while slotDate < pEnd && slotDate < horizonEnd {
-                    if slotDate > now.addingTimeInterval(2) {
-                        let isStart = abs(slotDate.timeIntervalSince(pStart)) < 1.0
+            var slotDate = pStart
+            if now >= pStart && now < pEnd {
+                let state = ReminderStateRepository.shared.getPeriodState(periodIndex: slot.index, date: now)
+                let endMs = slot.latestDeadlineMillis
+                let restoredMs = FollowUpTiming.restoreTriggerMillis(
+                    nowMillis: nowMs,
+                    savedTriggerMillis: state.nextFollowUpAt,
+                    periodEndMillis: endMs
+                )
+                var nextMs = restoredMs > 0
+                    ? restoredMs
+                    : FollowUpTiming.nextTriggerMillis(
+                        nowMillis: nowMs,
+                        intervalMinutes: intervalMinutes,
+                        lastRemindedAt: state.lastRemindedAt
+                    )
+                if nextMs >= endMs && (endMs - nowMs) > 45_000 {
+                    nextMs = max(nowMs + 15_000, endMs - 90_000)
+                }
+                slotDate = DateUtils.dateFromMillis(nextMs)
+            }
+
+            var lastScheduledFollowUp: Date? = nil
+            while slotDate < pEnd && slotDate < horizonEnd {
+                if slotDate > now.addingTimeInterval(2) {
+                    let isStart = abs(slotDate.timeIntervalSince(pStart)) < 1.0
+                    let collidesUrgent = !isStart && urgentDatesToday.contains { abs($0.timeIntervalSince(slotDate)) <= 45 }
+                    if !collidesUrgent {
+                        let built = CheckInRuleEngine.buildAlarmTitleAndMessage(
+                            targetSlot: slot,
+                            allSlots: resolvedToday,
+                            ruleCfg: ruleConfig,
+                            nowMillis: DateUtils.millis(slotDate)
+                        )
+                        let titleText = "\(built.title) · \(slot.name)"
+                        let bodyText: String
+                        if isStart && mode == .fixed {
+                            bodyText = "\(slot.name)打卡时段（\(slot.effectiveTimeRange())）已开始，请去官方平台打卡后回到本 App 确认"
+                        } else {
+                            bodyText = built.message
+                        }
                         candidates.append(
                             CandidateTrigger(
                                 date: slotDate,
-                                dayOffset: dayOffset,
-                                period: period,
-                                isStart: isStart,
-                                allowBurstWaves: dayOffset == 0
+                                dayOffset: 0,
+                                slotIndex: slot.index,
+                                slotName: slot.name,
+                                kind: isStart ? .start : .followUp,
+                                allowBurstWaves: true,
+                                title: titleText,
+                                message: bodyText
                             )
                         )
+                        lastScheduledFollowUp = slotDate
                     }
-                    slotDate = slotDate.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+                }
+                slotDate = slotDate.addingTimeInterval(intervalSec)
+            }
+
+            // 截止前 90 秒最后机会兜底补提醒（防止最后一段间隔跨过 12:00 / 18:00 截止线）
+            let clampedFinalDate = pEnd.addingTimeInterval(-90)
+            if clampedFinalDate > now.addingTimeInterval(20),
+               clampedFinalDate > pStart.addingTimeInterval(60),
+               clampedFinalDate < horizonEnd {
+                let nearLast = lastScheduledFollowUp.map { abs($0.timeIntervalSince(clampedFinalDate)) <= 75 } ?? false
+                let nearUrgent = urgentDatesToday.contains { abs($0.timeIntervalSince(clampedFinalDate)) <= 75 }
+                if !nearLast && !nearUrgent {
+                    let built = CheckInRuleEngine.buildAlarmTitleAndMessage(
+                        targetSlot: slot,
+                        allSlots: resolvedToday,
+                        ruleCfg: ruleConfig,
+                        nowMillis: DateUtils.millis(clampedFinalDate)
+                    )
+                    candidates.append(
+                        CandidateTrigger(
+                            date: clampedFinalDate,
+                            dayOffset: 0,
+                            slotIndex: slot.index,
+                            slotName: slot.name,
+                            kind: .followUp,
+                            allowBurstWaves: true,
+                            title: "\(built.title) · \(slot.name)",
+                            message: built.message
+                        )
+                    )
                 }
             }
         }
 
-        // 若某时段今日已“提前确认”，单独为未来 2~5 天补齐起点通知
-        for period in periods where completedStableIds.contains(period.stableId) {
-            let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
-            if now < endToday {
-                for dayOffset in 1...4 {
-                    if let d = DateUtils.calendar.date(byAdding: .day, value: dayOffset, to: now) {
-                        let pStart = DateUtils.combine(date: d, hour: period.startHour, minute: period.startMinute, second: 0)
+        // C2. 明日（dayOffset == 1）：跨夜冷启动基线网格 + 次日 30/15/5 分钟极限预警
+        if let tomorrowDay = DateUtils.calendar.date(byAdding: .day, value: 1, to: now) {
+            let tomorrowSurvivals = CheckInRuleEngine.computeFullTargetSurvivalDeadlines(
+                config: ruleConfig,
+                configuredPeriods: periods,
+                day: tomorrowDay
+            )
+            for (spec, survMs) in tomorrowSurvivals {
+                let pStart = DateUtils.combine(date: tomorrowDay, hour: spec.baseStartHour, minute: spec.baseStartMinute, second: 0)
+                let pEndMs: Int64 = (mode == .flexibleQuota)
+                    ? CheckInRuleEngine.computeRawWindowEndMillis(day: tomorrowDay, endHour: ruleConfig.dayEndHour, endMinute: ruleConfig.dayEndMinute, mode: mode)
+                    : CheckInRuleEngine.computeRawWindowEndMillis(day: tomorrowDay, endHour: spec.baseEndHour, endMinute: spec.baseEndMinute, mode: mode)
+                let pEnd = DateUtils.dateFromMillis(pEndMs)
+                guard pStart < horizonEnd && pEnd > pStart else { continue }
+
+                var tomorrowUrgentDates: [Date] = []
+                if mode != .fixed && ruleConfig.urgentDeadlineAlertEnabled {
+                    if mode != .flexibleQuota || spec.index == 0 {
+                        for leadMin in CheckInRuleEngine.DEADLINE_WARNING_LEAD_MINUTES {
+                            let warnMs = survMs - Int64(leadMin) * 60_000
+                            let warnDate = DateUtils.dateFromMillis(warnMs)
+                            guard warnDate >= pStart && warnDate < pEnd && warnDate < horizonEnd else { continue }
+                            let isDupPerm15 = (leadMin == 15) && permLastCallScheduledPeriodIndices.contains(spec.index)
+                            tomorrowUrgentDates.append(warnDate)
+                            if isDupPerm15 { continue }
+
+                            let built = CheckInRuleEngine.buildBaselineUrgentWarningMessage(
+                                slotName: spec.name,
+                                survivalDeadlineMillis: survMs,
+                                leadMinutes: leadMin,
+                                totalSlots: tomorrowSurvivals.count
+                            )
+                            candidates.append(
+                                CandidateTrigger(
+                                    date: warnDate,
+                                    dayOffset: 1,
+                                    slotIndex: spec.index,
+                                    slotName: spec.name,
+                                    kind: .urgentDeadline(leadMinutes: leadMin),
+                                    allowBurstWaves: false,
+                                    title: "\(built.title) · \(spec.name)",
+                                    message: built.message
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // 全天按次模式下明日只预铺第 1 次的高密追呼网格，避免多槽位重叠占满 61 条配额
+                if mode == .flexibleQuota && spec.index > 0 {
+                    if !permStartScheduledPeriodIndices.contains(spec.index) {
+                        let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(survMs)
                         candidates.append(
-                            CandidateTrigger(date: pStart, dayOffset: dayOffset, period: period, isStart: true, allowBurstWaves: false)
+                            CandidateTrigger(
+                                date: pStart,
+                                dayOffset: 1,
+                                slotIndex: spec.index,
+                                slotName: spec.name,
+                                kind: .start,
+                                allowBurstWaves: false,
+                                title: "打卡提醒 · \(spec.name)",
+                                message: "请及时完成「\(spec.name)」（最晚极限 \(limHm)），完成后回本应用验证确认"
+                            )
                         )
                     }
+                    continue
+                }
+
+                var slotDate = pStart
+                while slotDate < pEnd && slotDate < horizonEnd {
+                    let isStart = abs(slotDate.timeIntervalSince(pStart)) < 1.0
+                    let collidesUrgent = !isStart && tomorrowUrgentDates.contains { abs($0.timeIntervalSince(slotDate)) <= 45 }
+                    if !collidesUrgent {
+                        let limHint = (mode != .fixed) ? "（最晚极限 \(CheckInRuleEngine.formatSurvivalDeadlineHm(survMs))）" : ""
+                        let msg = isStart
+                            ? "请及时完成「\(spec.name)」\(limHint)，完成后回本应用验证确认"
+                            : "\(spec.name)尚未在本 App 确认打卡\(limHint)，请及时完成"
+                        candidates.append(
+                            CandidateTrigger(
+                                date: slotDate,
+                                dayOffset: 1,
+                                slotIndex: spec.index,
+                                slotName: spec.name,
+                                kind: isStart ? .start : .followUp,
+                                allowBurstWaves: false,
+                                title: "打卡提醒 · \(spec.name)",
+                                message: msg
+                            )
+                        )
+                    }
+                    slotDate = slotDate.addingTimeInterval(intervalSec)
+                }
+            }
+        }
+
+        // C3. 若某槽位因今日已完成或 4 小时冷却期暂未安装永久循环起点，额外补齐未来 2~4 天起点锚点
+        for spec in baseSlots where !permStartScheduledPeriodIndices.contains(spec.index) {
+            for dayOffset in 2...4 {
+                if let d = DateUtils.calendar.date(byAdding: .day, value: dayOffset, to: now) {
+                    let pStart = DateUtils.combine(date: d, hour: spec.baseStartHour, minute: spec.baseStartMinute, second: 0)
+                    candidates.append(
+                        CandidateTrigger(
+                            date: pStart,
+                            dayOffset: dayOffset,
+                            slotIndex: spec.index,
+                            slotName: spec.name,
+                            kind: .start,
+                            allowBurstWaves: false,
+                            title: "打卡提醒 · \(spec.name)",
+                            message: "请及时完成「\(spec.name)」（\(spec.baseTimeRange())），完成后回本应用验证确认"
+                        )
+                    )
                 }
             }
         }
@@ -381,68 +640,78 @@ final class NotificationScheduler {
             if scheduledCount >= maxBudget { break }
 
             let dayTag = item.dayOffset == 0 ? "today" : "d\(item.dayOffset)"
-            let hasPermStartDuplicate = item.isStart && permStartScheduledPeriodIndices.contains(item.period.index)
+            let isStartItem: Bool = {
+                if case .start = item.kind { return true }
+                return false
+            }()
+            let isBaselineStart = isStartItem && ({
+                guard let slot = baseSlots.first(where: { $0.index == item.slotIndex }) else { return false }
+                let hm = DateUtils.hourMinute(from: item.date)
+                return hm.hour == slot.baseStartHour && hm.minute == slot.baseStartMinute
+            })()
+            let hasPermStartDuplicate = isBaselineStart && permStartScheduledPeriodIndices.contains(item.slotIndex)
 
-            // 若该时间点已有永久循环锚点覆盖起点，则不重复发 T+0s，只为最近即将到来的时段补 T+30s / T+60s 接力响铃波！
             if !hasPermStartDuplicate {
-                let msg = item.isStart
-                    ? "\(item.period.name)打卡时段（\(item.period.getTimeRange())）已开始，请去官方平台打卡后回到本 App 确认"
-                    : "\(item.period.name)时段尚未在本 App 确认打卡，请及时完成并确认"
+                let typeTag: String = {
+                    switch item.kind {
+                    case .start: return "PERIOD_START"
+                    case .followUp: return "FOLLOW_UP"
+                    case .urgentDeadline: return "URGENT_DEADLINE"
+                    }
+                }()
                 let content = makeContent(
-                    title: "打卡提醒 · \(item.period.name)",
-                    body: msg,
+                    title: item.title,
+                    body: item.message,
                     category: Self.CATEGORY_PERIOD_ALARM,
                     userInfo: [
-                        "type": item.isStart ? "PERIOD_START" : "FOLLOW_UP",
-                        "period_index": item.period.index,
-                        "period_name": item.period.name,
-                        "title": "打卡提醒",
-                        "message": msg
+                        "type": typeTag,
+                        "period_index": item.slotIndex,
+                        "period_name": item.slotName,
+                        "title": item.title,
+                        "message": item.message
                     ],
                     silent: alarmKitOwnsSound && item.dayOffset == 0
                 )
                 let comps = DateUtils.calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.date)
                 let req = UNNotificationRequest(
-                    identifier: "daka_\(dayTag)_p\(item.period.index)_c\(idx)_w0",
+                    identifier: "daka_\(dayTag)_p\(item.slotIndex)_c\(idx)_w0",
                     content: content,
                     trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
                 )
                 try? await center.add(req)
                 scheduledCount += 1
 
-                if item.dayOffset == 0 && !item.isStart && !recordedFirstFollowUpByPeriod.contains(item.period.index) {
-                    recordedFirstFollowUpByPeriod.insert(item.period.index)
+                if item.dayOffset == 0 && !isStartItem && !recordedFirstFollowUpByPeriod.contains(item.slotIndex) {
+                    recordedFirstFollowUpByPeriod.insert(item.slotIndex)
                     ReminderStateRepository.shared.recordNextFollowUp(
-                        periodIndex: item.period.index,
+                        periodIndex: item.slotIndex,
                         triggerAtMillis: DateUtils.millis(item.date),
                         now: now
                     )
-                    followUpNotes.append("p\(item.period.index)@\(DateUtils.timeFormatter.string(from: item.date))")
+                    followUpNotes.append("p\(item.slotIndex)@\(DateUtils.timeFormatter.string(from: item.date))")
                 }
             }
 
-            // 仅在非 AlarmKit 模式（iOS 16~25 或未授权 AlarmKit）下追加 T+30s、T+60s 接力波；
-            // AlarmKit 已开启时由系统闹钟持续响铃，禁止叠加波次防止滑动关闭后 30 秒再响！
             if !alarmKitOwnsSound && idx < 3 && item.allowBurstWaves {
                 for wave in [1, 2] where scheduledCount < (maxBudget - 10) {
                     let waveDate = item.date.addingTimeInterval(TimeInterval(wave * 30))
                     guard waveDate > now.addingTimeInterval(2) else { continue }
-                    let waveMsg = "【持续响铃第\(wave + 1)轮】\(item.period.name)尚未确认打卡，请立即处理！"
+                    let waveMsg = "【持续响铃第\(wave + 1)轮】\(item.message)"
                     let waveContent = makeContent(
-                        title: "🔔 强提醒 · \(item.period.name)",
+                        title: "🔔 \(item.title)",
                         body: waveMsg,
                         category: Self.CATEGORY_PERIOD_ALARM,
                         userInfo: [
                             "type": "BURST_WAVE",
-                            "period_index": item.period.index,
-                            "period_name": item.period.name,
-                            "title": "打卡提醒",
+                            "period_index": item.slotIndex,
+                            "period_name": item.slotName,
+                            "title": item.title,
                             "message": waveMsg
                         ]
                     )
                     let waveComps = DateUtils.calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: waveDate)
                     let waveReq = UNNotificationRequest(
-                        identifier: "daka_\(dayTag)_p\(item.period.index)_c\(idx)_burst_w\(wave)",
+                        identifier: "daka_\(dayTag)_p\(item.slotIndex)_c\(idx)_burst_w\(wave)",
                         content: waveContent,
                         trigger: UNCalendarNotificationTrigger(dateMatching: waveComps, repeats: false)
                     )
@@ -453,9 +722,13 @@ final class NotificationScheduler {
         }
 
         // D. 调度 iOS BGAppRefreshTask 后台任务
-        scheduleBackgroundTasks(periods: periods, completedStableIds: completedStableIds, now: now)
+        scheduleBackgroundTasks(resolvedSlots: resolvedToday, now: now)
 
-        let periodSummary = periods.map { "\($0.name)=\($0.getStartTime())" }.joined(separator: " | ")
+        let periodSummary = resolvedToday.map { slot in
+            let startHm = String(format: "%02d:%02d", slot.effectiveStartHour, slot.effectiveStartMinute)
+            let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(slot.survivalDeadlineMillis)
+            return "\(slot.name)=\(startHm)(极限\(limHm))"
+        }.joined(separator: " | ")
         DiagnosticsStore.shared.recordExactAlarmSchedule(
             periodSummary.isEmpty ? "无时段" : "\(periodSummary) (AlarmKit:\(alarmKitCount))"
         )
@@ -470,7 +743,6 @@ final class NotificationScheduler {
     func clearBurstWaveNotifications() async {
         let pending = await center.pendingNotificationRequests()
         let now = Date()
-        // 清理未来 2 分钟内即将接力的同轮 burst_w1 / burst_w2，确保用户点“我知道了”或进入 App 后不再多响残余波
         let toCancel = pending.compactMap { req -> String? in
             guard req.identifier.contains("_burst_w"),
                   let calTrig = req.trigger as? UNCalendarNotificationTrigger,
@@ -516,7 +788,6 @@ final class NotificationScheduler {
             center.removePendingNotificationRequests(withIdentifiers: toRemovePending)
         }
 
-        // 同步清理通知中心/锁屏已送达的该时段历史提醒，确认打卡后立即清爽消失
         let delivered = await center.deliveredNotifications()
         var toRemoveDelivered = delivered.map { $0.request.identifier }.filter {
             $0.hasPrefix(prefixToday) || $0 == permStart || $0 == permLast || $0 == Self.IMMEDIATE_WAKE_ID
@@ -530,11 +801,9 @@ final class NotificationScheduler {
 
     func scheduleTenSecondTestNotification() async {
         guard SettingsRepository.shared.isRemindersEnabled else { return }
-        // 若 iOS 26 AlarmKit 已授权，10 秒锁屏测试由 AlarmKit 独家负责，不叠加 40s 通知波次避免关闭后重响
         if SystemAlarmScheduler.shared.isAuthorized() {
             return
         }
-        // 非 AlarmKit 机型：发 T+12.5s 与 T+42.5s 两波测试通知（留出 2.5s 裕量，避免与前台 10s 倒计时撞车）
         for (idx, sec) in [12.5, 42.5].enumerated() {
             let content = makeContent(
                 title: "打卡提醒",
@@ -560,25 +829,48 @@ final class NotificationScheduler {
         ])
     }
 
-    /// 评估某时段是否需要响铃（与 Android AlarmReceiver.checkAndNotify 一致）
+    /// 评估某时段是否需要响铃（与 Android AlarmReceiver.checkAndNotify 严格一致，含 4 小时冷却期与极限预警拦截）
     @MainActor
     func checkAndNotifyPeriod(periodIndex: Int, source: String, bypassCooldown: Bool = false) async {
         guard SettingsRepository.shared.isRemindersEnabled else { return }
         DiagnosticsStore.shared.recordAlarmReceiver(periodIndex: periodIndex)
 
-        let interval = SettingsRepository.shared.checkIntervalMinutes
-        let isCompleted = ManualSignManager.shared.isPeriodCompleted(periodIndex)
-        if isCompleted {
+        let now = Date()
+        let nowMs = DateUtils.millis(now)
+        let ruleConfig = SettingsRepository.shared.checkInRuleConfig
+        let slots = ManualSignManager.shared.resolveTodaySlots(now: now)
+        let targetSlot = slots.first(where: { $0.index == periodIndex })
+
+        if targetSlot?.completed == true || ManualSignManager.shared.isPeriodCompleted(periodIndex, now: now) {
             DiagnosticsStore.shared.recordAlarmDecision("已完成 -> 不提醒")
             await cancelTodayNotificationsForPeriod(periodIndex: periodIndex)
             return
         }
 
+        if let targetSlot {
+            if targetSlot.impossibleToday || targetSlot.missedWindow {
+                DiagnosticsStore.shared.recordAlarmDecision("已过极限或今日不可达 -> 不提醒")
+                return
+            }
+            if targetSlot.waitingPreviousSlotName != nil {
+                DiagnosticsStore.shared.recordAlarmDecision("等待前序打卡 -> 暂不提醒")
+                return
+            }
+            if let earliest = targetSlot.earliestAllowedSignMillis, nowMs < earliest {
+                let unlockHm = CheckInRuleEngine.formatMillisHm(earliest)
+                DiagnosticsStore.shared.recordAlarmDecision("间隔冷却中 -> 延后至 \(unlockHm)")
+                await rescheduleAll(now: now)
+                return
+            }
+        }
+
+        let interval = SettingsRepository.shared.checkIntervalMinutes
         if !bypassCooldown {
             let decision = ReminderCoordinator.evaluate(
                 source: source,
                 periodIndex: periodIndex,
-                intervalMinutes: interval
+                intervalMinutes: interval,
+                now: now
             )
             if !decision.shouldNotify {
                 DiagnosticsStore.shared.recordAlarmDecision(decision.reason)
@@ -586,19 +878,23 @@ final class NotificationScheduler {
             }
         }
 
-        let period = TimePeriodSettings.shared.getAllPeriods().first(where: { $0.index == periodIndex })
-        let msg = period.map { "\($0.name)时段（\($0.getTimeRange())）尚未打卡确认，请及时完成" } ?? "请及时完成今日打卡"
+        let built = CheckInRuleEngine.buildAlarmTitleAndMessage(
+            targetSlot: targetSlot,
+            allSlots: slots,
+            ruleCfg: ruleConfig,
+            nowMillis: nowMs
+        )
         DiagnosticsStore.shared.recordAlarmDecision("未完成 -> 提醒 (\(source))")
-        ReminderCoordinator.markTriggered(periodIndex: periodIndex, source: source)
+        ReminderCoordinator.markTriggered(periodIndex: periodIndex, source: source, now: now)
         AlarmManagerService.shared.startAlarm(
-            title: "打卡提醒",
-            message: msg,
+            title: built.title,
+            message: built.message,
             periodIndex: periodIndex
         )
-        await rescheduleAll()
+        await rescheduleAll(now: now)
     }
 
-    /// 巡检当前活跃时段与逾期补提醒（前台、静音保活守卫每5~15秒、或 BGTask 唤醒时调用）
+    /// 巡检当前活跃时段与逾期补提醒（前台、BGTask 唤醒时调用）
     @MainActor
     func performPeriodicInspection(source: String) async -> String {
         guard SettingsRepository.shared.isRemindersEnabled else {
@@ -607,15 +903,13 @@ final class NotificationScheduler {
             return msg
         }
 
-        ManualSignManager.shared.checkAndResetIfNewDay()
-        await checkAndNotifyGuardianIfNeeded(now: Date())
-
         let now = Date()
+        ManualSignManager.shared.checkAndResetIfNewDay(now: now)
+        await checkAndNotifyGuardianIfNeeded(now: now)
+
         let alarmKitAuthorized = SystemAlarmScheduler.shared.isAuthorized()
         let isAutomaticSource = (source == "KeepAliveGuard" || source == "OnActive" || source == "ForegroundTimer" || source == "BGAppRefresh")
 
-        // iOS 26 AlarmKit 已授权时，定时/补提醒响铃完全交给系统级 AlarmKit 独占，
-        // 避免后台 KeepAliveGuard 抢响导致滑动关闭后声音不停、或解锁进 App 时 OnActive 二次弹出 AlarmScreen！
         if alarmKitAuthorized && isAutomaticSource {
             let note = "\(source): 已由系统闹钟(AlarmKit)统一接管响铃，后台仅执行跨天与家属预警巡检"
             DiagnosticsStore.shared.recordWorkerCheck(note)
@@ -642,14 +936,11 @@ final class NotificationScheduler {
             }
         }
 
-        guard let currentPeriod = TimePeriodSettings.shared.getCurrentPeriod(at: now) else {
-            let note = "\(source): 当前不在打卡时段"
-            DiagnosticsStore.shared.recordWorkerCheck(note)
-            return note
-        }
-
-        if ManualSignManager.shared.isPeriodCompleted(currentPeriod.index, now: now) {
-            let note = "\(source): 当前时段(\(currentPeriod.name))已完成"
+        let nowMs = DateUtils.millis(now)
+        let ruleConfig = SettingsRepository.shared.checkInRuleConfig
+        let slots = ManualSignManager.shared.resolveTodaySlots(now: now)
+        guard let activeSlot = slots.first(where: { $0.isActiveForReminder(nowMillis: nowMs) }) else {
+            let note = "\(source): 当前不在有效可打时段或处于间隔冷却中"
             DiagnosticsStore.shared.recordWorkerCheck(note)
             return note
         }
@@ -657,20 +948,26 @@ final class NotificationScheduler {
         let interval = SettingsRepository.shared.checkIntervalMinutes
         let decision = ReminderCoordinator.evaluate(
             source: source,
-            periodIndex: currentPeriod.index,
+            periodIndex: activeSlot.index,
             intervalMinutes: interval,
             now: now
         )
         if decision.shouldNotify && !AlarmManagerService.shared.isRinging {
+            let built = CheckInRuleEngine.buildAlarmTitleAndMessage(
+                targetSlot: activeSlot,
+                allSlots: slots,
+                ruleCfg: ruleConfig,
+                nowMillis: nowMs
+            )
             DiagnosticsStore.shared.recordAlarmDecision(decision.reason)
-            ReminderCoordinator.markTriggered(periodIndex: currentPeriod.index, source: source, now: now)
+            ReminderCoordinator.markTriggered(periodIndex: activeSlot.index, source: source, now: now)
             AlarmManagerService.shared.startAlarm(
-                title: "打卡提醒",
-                message: "\(currentPeriod.name)时段（\(currentPeriod.getTimeRange())）尚未确认打卡，请及时完成",
-                periodIndex: currentPeriod.index
+                title: built.title,
+                message: built.message,
+                periodIndex: activeSlot.index
             )
             await rescheduleAll(now: now)
-            let note = "\(source): 发现未打卡，已拉起强提醒(\(currentPeriod.name))"
+            let note = "\(source): 发现未打卡，已拉起强提醒(\(activeSlot.name))"
             DiagnosticsStore.shared.recordWorkerCheck(note)
             return note
         } else {
@@ -680,39 +977,41 @@ final class NotificationScheduler {
         }
     }
 
-    /// 检查并发送家属通知（时段结束前 15 分钟内且未打卡时，每个时段每天仅推送一次）
+    /// 检查并发送守护人通知（最晚极限前 15 分钟内且当前可打但未打卡时，每槽位每天仅推送一次；严格跳过冷却锁定期与已失效槽位）
     func checkAndNotifyGuardianIfNeeded(now: Date = Date()) async {
         let repo = SettingsRepository.shared
         guard repo.isRemindersEnabled, repo.guardianEnabled else { return }
         let sendKey = repo.guardianSendKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sendKey.isEmpty else { return }
 
-        let periods = TimePeriodSettings.shared.getAllPeriods()
-        let records = ManualSignManager.shared.getTodayRecords(now: now)
+        let nowMs = DateUtils.millis(now)
+        let slots = ManualSignManager.shared.resolveTodaySlots(now: now)
         let today = DateUtils.todayString(from: now)
 
-        for period in periods {
-            let durationMinutes = period.endTotalMinutes - period.startTotalMinutes
-            guard durationMinutes >= 15 else { continue }
+        for slot in slots {
+            if slot.completed || slot.impossibleToday || slot.missedWindow { continue }
+            if slot.waitingPreviousSlotName != nil { continue }
+            if let earliest = slot.earliestAllowedSignMillis, nowMs < earliest { continue }
 
-            let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
-            let guardianWindowStart = endToday.addingTimeInterval(-15 * 60)
+            let effectiveDeadlineMs = slot.survivalDeadlineMillis > 0 ? slot.survivalDeadlineMillis : slot.latestDeadlineMillis
+            guard effectiveDeadlineMs - slot.exactStartTriggerMillis >= 15 * 60_000 else { continue }
 
-            if now >= guardianWindowStart && now <= endToday.addingTimeInterval(10 * 60) {
-                let isCompleted = records.first(where: { $0.periodStableId == period.stableId })?.completed ?? false
-                if isCompleted { continue }
+            let deadlineDate = DateUtils.dateFromMillis(effectiveDeadlineMs)
+            let guardianWindowStart = deadlineDate.addingTimeInterval(-15 * 60)
 
-                let sentKey = "guardian_sent_\(today)_\(period.stableId)"
+            if now >= guardianWindowStart && now <= deadlineDate.addingTimeInterval(10 * 60) {
+                let sentKey = "guardian_sent_\(today)_\(slot.stableId)"
                 if defaults.bool(forKey: sentKey) { continue }
 
+                let limHm = CheckInRuleEngine.formatSurvivalDeadlineHm(effectiveDeadlineMs)
                 let displayName = repo.guardianName.isEmpty ? "被监护人" : repo.guardianName
-                let title = "\(displayName)\(period.name)还未打卡"
-                let desp = "\(displayName)的\(period.name)打卡时段即将结束（剩余15分钟），目前尚未完成打卡，请提醒。"
+                let title = "\(displayName)\(slot.name)还未打卡"
+                let desp = "\(displayName)的「\(slot.name)」即将到达最晚极限时间 \(limHm)（剩余不足15分钟），目前尚未完成打卡确认，请及时提醒。"
 
                 let result = await ServerChanApi.send(sendKey: sendKey, title: title, desp: desp)
                 if case .success = result {
                     defaults.set(true, forKey: sentKey)
-                    repo.lastGuardianPushSummary = "\(DateUtils.nowDateTimeString()) 推送成功 · \(period.name)未打卡预警"
+                    repo.lastGuardianPushSummary = "\(DateUtils.nowDateTimeString()) 推送成功 · \(slot.name)极限预警"
                     DiagnosticsStore.shared.recordJobCheck("家属通知发送成功: \(title)")
                 } else if case let .failure(err) = result {
                     repo.lastGuardianPushSummary = "\(DateUtils.nowDateTimeString()) 推送失败 · \(err.localizedDescription)"
@@ -723,8 +1022,7 @@ final class NotificationScheduler {
     }
 
     func scheduleBackgroundTasks(
-        periods: [TimePeriodSettings.PeriodConfig],
-        completedStableIds: Set<String>,
+        resolvedSlots: [CheckInRuleEngine.ResolvedSlot],
         now: Date = Date()
     ) {
         guard SettingsRepository.shared.isBackgroundEnhancementEnabled else {
@@ -738,11 +1036,13 @@ final class NotificationScheduler {
         try? BGTaskScheduler.shared.submit(refreshReq)
 
         if SettingsRepository.shared.guardianEnabled {
-            let upcomingGuardianDates = periods.compactMap { period -> Date? in
-                guard !completedStableIds.contains(period.stableId) else { return nil }
-                guard (period.endTotalMinutes - period.startTotalMinutes) >= 15 else { return nil }
-                let endToday = DateUtils.combine(date: now, hour: period.endHour, minute: period.endMinute, second: 0)
-                let gDate = endToday.addingTimeInterval(-15 * 60)
+            let upcomingGuardianDates = resolvedSlots.compactMap { slot -> Date? in
+                if slot.completed || slot.impossibleToday || slot.missedWindow || slot.waitingPreviousSlotName != nil {
+                    return nil
+                }
+                let effectiveDeadlineMs = slot.survivalDeadlineMillis > 0 ? slot.survivalDeadlineMillis : slot.latestDeadlineMillis
+                guard effectiveDeadlineMs - slot.exactStartTriggerMillis >= 15 * 60_000 else { return nil }
+                let gDate = DateUtils.dateFromMillis(effectiveDeadlineMs).addingTimeInterval(-15 * 60)
                 return gDate > now ? gDate : nil
             }.sorted()
 

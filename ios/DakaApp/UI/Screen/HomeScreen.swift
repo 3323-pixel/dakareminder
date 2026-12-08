@@ -9,6 +9,7 @@ struct HomeScreen: View {
 
     @State private var currentDate: Date = Date()
     @State private var currentDayKey: String = DateUtils.todayString()
+    @State private var currentMinuteKey: Int = -1
     @State private var showDiagnosticsSheet: Bool = false
     @State private var showHistorySheet: Bool = false
 
@@ -17,8 +18,9 @@ struct HomeScreen: View {
     var body: some View {
         let manualCompletedCount = viewModel.manualSignRecords.filter(\.completed).count
         let displayPeriods = viewModel.timePeriods.isEmpty ? TimePeriodSettings.DEFAULT_PERIODS : viewModel.timePeriods
+        let totalSlotCount = viewModel.manualSignRecords.isEmpty ? displayPeriods.count : viewModel.manualSignRecords.count
         let completedIndices = Set(viewModel.manualSignRecords.filter(\.completed).map(\.periodIndex))
-        let allCompletedToday = !displayPeriods.isEmpty && manualCompletedCount >= displayPeriods.count
+        let allCompletedToday = totalSlotCount > 0 && manualCompletedCount >= totalSlotCount
         let upcomingSchedules = upcomingWeekSchedules(now: currentDate)
 
         ScrollView {
@@ -50,10 +52,9 @@ struct HomeScreen: View {
                         if !allCompletedToday {
                             let nextText = ReminderCountdown.calculateNextReminderText(
                                 currentDate: currentDate,
-                                allCount: displayPeriods.count,
+                                allCount: totalSlotCount,
                                 signCount: manualCompletedCount,
-                                completedIndices: completedIndices,
-                                periods: displayPeriods,
+                                records: viewModel.manualSignRecords,
                                 checkIntervalMinutes: viewModel.checkIntervalMinutes
                             )
                             Text("下次提醒: \(nextText)")
@@ -227,16 +228,22 @@ struct HomeScreen: View {
 
                 // 3. 全部完成安心提示卡
                 if allCompletedToday {
+                    let tomorrowStartText: String = {
+                        if viewModel.checkInRuleConfig.resolvedMode() == .flexibleQuota {
+                            return String(format: "%02d:%02d", viewModel.checkInRuleConfig.dayStartHour, viewModel.checkInRuleConfig.dayStartMinute)
+                        }
+                        return displayPeriods.first?.getStartTime() ?? "08:00"
+                    }()
                     M3Card(cornerRadius: 14, backgroundColor: DakaColors.primaryContainer) {
                         HStack(spacing: 12) {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 28))
                                 .foregroundColor(DakaColors.primary)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("今日 \(manualCompletedCount)/\(displayPeriods.count) 时段已全部确认")
+                                Text("今日 \(manualCompletedCount)/\(totalSlotCount) 次打卡已全部确认")
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundColor(DakaColors.onPrimaryContainer)
-                                Text("明日 \(displayPeriods.first?.getStartTime() ?? "09:30") 继续准时守护，放心休息")
+                                Text("明日 \(tomorrowStartText) 继续准时守护，放心休息")
                                     .font(.system(size: 12))
                                     .foregroundColor(DakaColors.onPrimaryContainer.opacity(0.85))
                             }
@@ -246,11 +253,12 @@ struct HomeScreen: View {
                     }
                 }
 
-                // 4. 今日打卡卡片（整合原「手动打卡」与时段状态，去掉重复的「提醒规则」卡片）
+                // 4. 今日打卡卡片（整合原「手动打卡」与时段状态，支持防早打冷却、极限倒推、过点补记与时间校准）
                 ManualSignSectionView(
                     records: viewModel.manualSignRecords,
                     totalCount: manualCompletedCount,
                     currentDate: currentDate,
+                    ruleConfig: viewModel.checkInRuleConfig,
                     selectedSignApp: viewModel.selectedSignApp,
                     onSignRequest: { periodIndex in
                         DakaHaptics.light()
@@ -259,6 +267,10 @@ struct HomeScreen: View {
                     onLaunchPlatform: { periodIndex in
                         DakaHaptics.light()
                         viewModel.launchSelectedSignPlatform(forPeriodIndex: periodIndex)
+                    },
+                    onCalibrateTime: { periodIndex in
+                        DakaHaptics.light()
+                        viewModel.openCalibrateSignTime(periodIndex: periodIndex)
                     }
                 )
 
@@ -344,6 +356,13 @@ struct HomeScreen: View {
                 Task {
                     await viewModel.refreshCapabilityAndSchedule()
                 }
+            } else {
+                let hm = DateUtils.hourMinute(from: now)
+                let minKey = hm.hour * 60 + hm.minute
+                if minKey != currentMinuteKey {
+                    currentMinuteKey = minKey
+                    viewModel.reloadTodayRecordsOnly()
+                }
             }
         }
         .sheet(isPresented: $showDiagnosticsSheet) {
@@ -392,7 +411,9 @@ struct HomeScreen: View {
         guard let ctx = alarmService.lastExternalLaunch else { return nil }
         guard now.timeIntervalSince(ctx.launchedAt) <= 600 else { return nil }
         guard !completedIndices.contains(ctx.periodIndex) else { return nil }
-        let periodName = viewModel.timePeriods.first(where: { $0.index == ctx.periodIndex })?.name ?? "当前时段"
+        let periodName = viewModel.manualSignRecords.first(where: { $0.periodIndex == ctx.periodIndex })?.periodName
+            ?? viewModel.timePeriods.first(where: { $0.index == ctx.periodIndex })?.name
+            ?? "当前时段"
         return ReturnBannerInfo(
             periodIndex: ctx.periodIndex,
             periodName: periodName,

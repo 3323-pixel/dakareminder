@@ -13,7 +13,7 @@ data class SpotCheckConfig(
     val enabled: Boolean = true,
     val keywords: List<String> = DEFAULT_KEYWORDS,
     val defaultDurationMinutes: Int = 60,
-    val chaseIntervalMinutes: Int = 10,
+    val chaseIntervalMinutes: Int = 5,
     val monitorOtherAppNotifications: Boolean = true
 ) {
     fun sanitized(): SpotCheckConfig {
@@ -313,6 +313,46 @@ object SpotCheckSmsParser {
         val dlText = formatDeadlineHm(deadlineMillis, nowMillis, zoneId)
         val testSuffix = if (isSimulatedTest) " · 测试" else ""
         return "请在 $dlText 前完成打卡（剩余 ${remainMin} 分钟$testSuffix）"
+    }
+
+    /**
+     * 纯函数计算下一次限时追呼/冲刺的精确触发时间戳（严格锚定 max(receivedAt, lastRemindedAt)，绝不随 onResume 刷新向后漂移）。
+     * - 距截止 >15 分钟：按用户设定间隔（默认每 5 分钟）追呼
+     * - 距截止 <=15 分钟：自动加密为不超过每 3 分钟追呼
+     * - 叠加截止前 30 / 15 / 10 / 5 / 2 / 1 分钟冲刺节点，取最近一个距离上次响铃 >=50 秒的未来节点
+     */
+    fun computeNextChaseTriggerMillis(
+        receivedAtMillis: Long,
+        lastRemindedAtMillis: Long,
+        deadlineMillis: Long,
+        chaseIntervalMinutes: Int = 5
+    ): Long? {
+        val baseMillis = maxOf(receivedAtMillis, lastRemindedAtMillis)
+        if (baseMillis >= deadlineMillis - 20_000L) return null
+
+        val remainFromBase = deadlineMillis - baseMillis
+        val cleanInterval = chaseIntervalMinutes.coerceIn(2, 30)
+        val effectiveIntervalMin = when {
+            remainFromBase <= 15 * 60_000L -> minOf(cleanInterval, 3)
+            remainFromBase <= 25 * 60_000L -> minOf(cleanInterval, 5)
+            else -> cleanInterval
+        }
+
+        val candidates = mutableListOf<Long>()
+        candidates += (baseMillis + effectiveIntervalMin * 60_000L)
+
+        for (leadMin in listOf(30, 15, 10, 5, 2)) {
+            candidates += (deadlineMillis - leadMin * 60_000L)
+        }
+        if (remainFromBase > 105_000L) {
+            candidates += (deadlineMillis - 60_000L)
+        }
+
+        val minAllowed = baseMillis + 50_000L
+        val maxAllowed = deadlineMillis - 15_000L
+        return candidates
+            .filter { it in minAllowed..maxAllowed }
+            .minOrNull()
     }
 
     /**

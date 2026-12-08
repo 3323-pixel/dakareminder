@@ -151,4 +151,27 @@ class SpotCheckSmsParserTest {
         assertNotNull(customRes)
         assertEquals(now + 45 * 60_000L, customRes!!.deadlineMillis)
     }
+
+    @Test
+    fun computeNextChaseTriggerMillis_neverDriftsOnResume_andProgressesUntilDeadline() {
+        val recv = epochMs(2026, 12, 8, 12, 48, 0)
+        val deadline = epochMs(2026, 12, 8, 13, 18, 4) // 还原真机 30分04秒 窗口
+
+        // 1. 首次响铃后 (lastReminded = 12:48:00)，无论在 12:49、12:51 切回前台多少次，下次触发恒定为 12:53:00
+        val next1 = SpotCheckSmsParser.computeNextChaseTriggerMillis(recv, recv, deadline, chaseIntervalMinutes = 5)
+        assertEquals(epochMs(2026, 12, 8, 12, 53, 0), next1)
+
+        // 2. 模拟全程未确认连续追呼序列：应持续加密触发至少 7 次，绝不只响 1 次
+        val firedTimes = mutableListOf<Long>()
+        var lastFired = recv
+        while (true) {
+            val next = SpotCheckSmsParser.computeNextChaseTriggerMillis(recv, lastFired, deadline, chaseIntervalMinutes = 5)
+                ?: break
+            assertTrue("Next trigger must strictly advance by >=50s", next >= lastFired + 50_000L)
+            assertTrue("Next trigger must stay before deadline", next < deadline)
+            firedTimes += next
+            lastFired = next
+        }
+        assertTrue("Expected >=7 follow-up chases in 30m window, got ${firedTimes.size}", firedTimes.size >= 7)
+    }
 }

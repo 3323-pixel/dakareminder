@@ -57,6 +57,7 @@ data class SpotCheckTask(
     val completedAtMillis: Long? = null,
     val dismissed: Boolean = false,
     val lastRemindedAtMillis: Long = 0L,
+    val nextFollowUpAtMillis: Long = 0L,
     val guardianNotified: Boolean = false,
     val isSimulatedTest: Boolean = false
 ) {
@@ -270,6 +271,14 @@ object SpotCheckManager {
             recentFingerprints[parsed.fingerprint] = nowMillis
         }
 
+        // 旧版 v1.16~v1.18 默认追呼间隔为 10 分钟；对未过期的限时提醒统一升级为更紧凑的 5 分钟默认节拍
+        val nextDue = SpotCheckSmsParser.computeNextChaseTriggerMillis(
+            receivedAtMillis = nowMillis,
+            lastRemindedAtMillis = nowMillis,
+            deadlineMillis = parsed.deadlineMillis,
+            chaseIntervalMinutes = effectiveCfg.chaseIntervalMinutes
+        ) ?: 0L
+
         val task = SpotCheckTask(
             id = "spot_${UUID.randomUUID()}",
             sender = parsed.sender,
@@ -282,6 +291,7 @@ object SpotCheckManager {
             fingerprint = parsed.fingerprint,
             completed = false,
             lastRemindedAtMillis = nowMillis,
+            nextFollowUpAtMillis = nextDue,
             guardianNotified = false,
             isSimulatedTest = isSimulatedTest
         )
@@ -389,20 +399,34 @@ object SpotCheckManager {
         }
 
         val refreshed = getActiveTaskOnce(appContext) ?: return@withLock
-        // 40 秒防抖：避免 10 分钟追呼与 15 分钟冲刺在同一分钟重叠双响
+        // 40 秒防抖：避免多通道巡检与精确闹钟在同一分钟内重叠双响
         if (refreshed.lastRemindedAtMillis > 0L && (nowMillis - refreshed.lastRemindedAtMillis) < 40_000L) {
             scheduleAlarmsForTask(appContext, refreshed, cfg, nowMillis)
             return@withLock
         }
 
-        val updated = refreshed.copy(lastRemindedAtMillis = nowMillis)
+        val nextDue = SpotCheckSmsParser.computeNextChaseTriggerMillis(
+            receivedAtMillis = refreshed.receivedAtMillis,
+            lastRemindedAtMillis = nowMillis,
+            deadlineMillis = refreshed.deadlineMillis,
+            chaseIntervalMinutes = cfg.chaseIntervalMinutes
+        ) ?: 0L
+        val updated = refreshed.copy(
+            lastRemindedAtMillis = nowMillis,
+            nextFollowUpAtMillis = nextDue
+        )
         saveActiveTaskOnly(appContext, updated)
+        DiagnosticsStore.init(appContext)
+        val dlTag = SpotCheckSmsParser.formatDeadlineHm(updated.deadlineMillis, nowMillis)
+        DiagnosticsStore.recordTempReminderFire("限时追呼[$alarmKind] 截止 $dlTag")
         scheduleAlarmsForTask(appContext, updated, cfg, nowMillis)
         triggerSpotCheckAlarm(appContext, updated, nowMillis)
     }
 
     /**
-     * 供用户点击全屏提醒「稍后处理 / 去打卡」或开机重启后恢复下一次追呼闹钟
+     * 供用户点击全屏提醒「我知道了 / 去打卡」、切回前台或开机重启后恢复追呼闹钟：
+     * - 若锚定于 lastRemindedAtMillis 的下次追呼时刻已到（且当前未在响铃），立即补响！
+     * - 否则严格按原定锚点恢复精确闹钟，绝不向后推迟重置计时。
      */
     suspend fun rescheduleActiveTaskIfNeeded(
         context: Context,
@@ -419,7 +443,20 @@ object SpotCheckManager {
             return
         }
         val cfg = SettingsRepository(appContext).getSpotCheckConfigOnce()
-        scheduleAlarmsForTask(appContext, active, cfg, nowMillis)
+        val dueAt = SpotCheckSmsParser.computeNextChaseTriggerMillis(
+            receivedAtMillis = active.receivedAtMillis,
+            lastRemindedAtMillis = active.lastRemindedAtMillis,
+            deadlineMillis = active.deadlineMillis,
+            chaseIntervalMinutes = cfg.chaseIntervalMinutes
+        )
+        if (dueAt != null && nowMillis >= dueAt && !AlarmService.isRinging) {
+            onScheduledAlarmFired(appContext, active.id, SpotCheckAlarmReceiver.KIND_CHASE, nowMillis)
+        } else {
+            if (dueAt != null && active.nextFollowUpAtMillis != dueAt) {
+                saveActiveTaskOnly(appContext, active.copy(nextFollowUpAtMillis = dueAt))
+            }
+            scheduleAlarmsForTask(appContext, active, cfg, nowMillis)
+        }
     }
 
     /**
@@ -500,7 +537,7 @@ object SpotCheckManager {
     }
 
     /**
-     * WorkManager 后台巡检兜底：先扫描一次收件箱，再检查活跃待办追呼
+     * 常驻服务(30秒) / JobScheduler / WorkManager 后台巡检兜底：先扫描收件箱，再检查活跃待办是否已到追呼时刻
      */
     suspend fun checkActiveTaskInBackground(
         context: Context,
@@ -509,10 +546,21 @@ object SpotCheckManager {
         val appContext = context.applicationContext
         runCatching { scanRecentInboxSms(appContext, "后台收件箱巡检", nowMillis) }
         val active = getActiveTaskOnce(appContext) ?: return
-        if (nowMillis > active.deadlineMillis + 60_000L) return
+        if (nowMillis > active.deadlineMillis + 2 * 60_000L) {
+            cancelAllSpotCheckAlarms(appContext)
+            return
+        }
         val cfg = SettingsRepository(appContext).getSpotCheckConfigOnce()
-        val chaseMs = cfg.sanitized().chaseIntervalMinutes * 60_000L
-        if (nowMillis - active.lastRemindedAtMillis >= chaseMs) {
+        val dueAt = SpotCheckSmsParser.computeNextChaseTriggerMillis(
+            receivedAtMillis = active.receivedAtMillis,
+            lastRemindedAtMillis = active.lastRemindedAtMillis,
+            deadlineMillis = active.deadlineMillis,
+            chaseIntervalMinutes = cfg.chaseIntervalMinutes
+        )
+        val fallbackIntervalMs = cfg.sanitized().chaseIntervalMinutes * 60_000L
+        val isDue = (dueAt != null && nowMillis >= dueAt) ||
+            (nowMillis < active.deadlineMillis && nowMillis - active.lastRemindedAtMillis >= fallbackIntervalMs)
+        if (isDue && !AlarmService.isRinging) {
             onScheduledAlarmFired(appContext, active.id, SpotCheckAlarmReceiver.KIND_CHASE, nowMillis)
         } else {
             scheduleAlarmsForTask(appContext, active, cfg, nowMillis)
@@ -555,47 +603,25 @@ object SpotCheckManager {
         cancelAllSpotCheckAlarms(context)
         if (!task.isPendingConfirmation() || nowMillis >= task.deadlineMillis) return
 
-        val cleanCfg = config.sanitized()
-        val sprintTimes = mutableListOf<Long>()
-
-        // 1. 截止前 30 / 15 / 5 / 2 分钟四级极限冲刺闹钟
-        for ((leadMin, reqCode) in SPRINT_STAGES) {
-            val triggerAt = task.deadlineMillis - leadMin * 60_000L
-            if (triggerAt > nowMillis + 25_000L) {
-                sprintTimes += triggerAt
-                scheduleBroadcastAlarm(
-                    context = context,
-                    requestCode = reqCode,
-                    triggerAtMillis = triggerAt,
-                    taskId = task.id,
-                    kind = SpotCheckAlarmReceiver.KIND_SPRINT
-                )
-            }
-        }
-
-        // 2. 下一次常规追呼闹钟（剩余不足 20 分钟时自动加密为每 5 分钟追呼）
-        val remainMs = task.deadlineMillis - nowMillis
-        val effectiveChaseMin = if (remainMs <= 20 * 60_000L) {
-            minOf(cleanCfg.chaseIntervalMinutes, 5)
-        } else {
-            cleanCfg.chaseIntervalMinutes
-        }
-        var nextChaseAt = nowMillis + effectiveChaseMin * 60_000L
-        if (nextChaseAt >= task.deadlineMillis && remainMs > 60_000L) {
-            nextChaseAt = maxOf(nowMillis + 30_000L, task.deadlineMillis - 60_000L)
-        }
-        val collidesSprint = sprintTimes.any { abs(it - nextChaseAt) <= 45_000L }
-        if (nextChaseAt < task.deadlineMillis && !collidesSprint) {
+        // 1. 仅注册最近一次追呼/冲刺的单一 setAlarmClock 精确闹钟（锚定于 lastRemindedAtMillis，避免多闹钟并发被国产系统限流及刷新漂移）
+        val nextChaseAt = SpotCheckSmsParser.computeNextChaseTriggerMillis(
+            receivedAtMillis = task.receivedAtMillis,
+            lastRemindedAtMillis = task.lastRemindedAtMillis,
+            deadlineMillis = task.deadlineMillis,
+            chaseIntervalMinutes = config.chaseIntervalMinutes
+        )
+        if (nextChaseAt != null) {
+            val safeTriggerAt = maxOf(nextChaseAt, nowMillis + 3_000L)
             scheduleBroadcastAlarm(
                 context = context,
                 requestCode = REQ_CHASE_NEXT,
-                triggerAtMillis = nextChaseAt,
+                triggerAtMillis = safeTriggerAt,
                 taskId = task.id,
                 kind = SpotCheckAlarmReceiver.KIND_CHASE
             )
         }
 
-        // 3. 截止前 15 分钟家属 Server酱 兜底预警（模拟测试不发真实微信以免惊动家属）
+        // 2. 截止前 15 分钟家属 Server酱 兜底预警（模拟测试不发真实微信以免惊动家属）
         if (!task.isSimulatedTest && !task.guardianNotified) {
             val guardianAt = task.deadlineMillis - 15 * 60_000L
             if (guardianAt > nowMillis + 10_000L) {

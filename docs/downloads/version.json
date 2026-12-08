@@ -1,9 +1,9 @@
 {
-  "version_name": "1.18",
-  "version_code": 19,
-  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.18-release.apk",
-  "sha256": "6521f4b95b8f2d9804dfe1f1e5578d8b143bf11fd7f765043c4fe0f8dbbb57c4",
-  "size_bytes": 6406110,
-  "notes": "1. 全品牌标准安卓通用三通道（vivo / OPPO / 华为荣耀 / 小米 / 三星通用）：系统通知栏全应用匹配 + 标准 SMS_RECEIVED 广播 + 标准 Telephony.Sms 收件箱实时观察（支持本机双卡互发）\n2. 隐私保护低调样式：弹窗、悬浮窗、锁屏与首页统一显示为「打卡提醒」（沉稳琥珀暖橙色，与日常蓝紫提醒一眼区分），绝不外露短信原文与敏感字样\n3. 首页新增通用权限一键引导卡，设置页支持一键扫描近45分钟收件箱真机连通自检",
+  "version_name": "1.19",
+  "version_code": 20,
+  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.19-release.apk",
+  "sha256": "24c5493c25659d95f59476b9775bea219a32ed5ec15912aab384dff1e358be6e",
+  "size_bytes": 6406106,
+  "notes": "1. 修复短信限时提醒「只响第一次、后续未持续追呼」问题：追呼计时严格锚定上次响铃时刻（切回前台不再向后重置推迟），默认每 5 分钟追呼、最后 15 分钟加密为每 3 分钟\n2. 追呼广播同步持有 CPU WakeLock 拉起响铃，并接入 30 秒常驻守护心跳与系统任务双重兜底巡检，首页卡片实时显示「下次提醒 HH:mm」\n3. 全品牌通用三通道监听 + 琥珀暖橙色低调「打卡提醒」隐私弹窗",
   "mandatory": false
 }

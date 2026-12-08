@@ -273,6 +273,18 @@ fun ActiveSpotCheckHomeCard(
             }
 
             // 默认隐藏短信原文，仅在用户主动点开时展示，防止旁人瞥见敏感字样
+            val nextChaseMillis = remember(task.receivedAtMillis, task.lastRemindedAtMillis, task.deadlineMillis, chaseIntervalMinutes) {
+                SpotCheckSmsParser.computeNextChaseTriggerMillis(
+                    receivedAtMillis = task.receivedAtMillis,
+                    lastRemindedAtMillis = task.lastRemindedAtMillis,
+                    deadlineMillis = task.deadlineMillis,
+                    chaseIntervalMinutes = chaseIntervalMinutes
+                )
+            }
+            val nextChaseText = remember(nextChaseMillis, nowMillis) {
+                nextChaseMillis?.let { SpotCheckSmsParser.formatDeadlineHm(it, nowMillis) }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -283,8 +295,10 @@ fun ActiveSpotCheckHomeCard(
                 Text(
                     text = if (isExpired) {
                         "截止时刻已过；如您实际已完成，可点击下方按钮关闭此提醒。"
+                    } else if (nextChaseText != null) {
+                        "下次提醒 $nextChaseText · 未确认前每 ${chaseIntervalMinutes} 分钟（最后15分钟每3分钟）持续提醒"
                     } else {
-                        "未回本应用确认前，将每 ${chaseIntervalMinutes} 分钟（最后20分钟每5分钟）继续提醒"
+                        "即将到达截止时刻，请立即完成并点击下方按钮确认"
                     },
                     fontSize = 11.sp,
                     color = textPrimary.copy(alpha = 0.85f),
@@ -546,15 +560,15 @@ fun SpotCheckSettingsCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(5, 10, 15).forEach { mins ->
+                    listOf(3, 5, 10).forEach { mins ->
                         FilterChip(
                             selected = config.chaseIntervalMinutes == mins,
                             onClick = {
                                 onSaveConfig(config.copy(chaseIntervalMinutes = mins))
-                                Toast.makeText(context, "核查追呼间隔已设为每 ${mins} 分钟", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "未确认提醒间隔已设为每 ${mins} 分钟", Toast.LENGTH_SHORT).show()
                             },
                             label = {
-                                Text(if (mins == 10) "${mins}分钟*" else "${mins}分钟", fontSize = 12.sp)
+                                Text(if (mins == 5) "${mins}分钟*" else "${mins}分钟", fontSize = 12.sp)
                             },
                             modifier = Modifier.weight(1f)
                         )

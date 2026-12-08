@@ -3,13 +3,16 @@ package com.dakareminder.app.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import com.dakareminder.app.data.SpotCheckManager
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 突击核查限时追呼（每10/5分钟）、四级极限冲刺（30/15/5/2分钟）与家属微信预警广播接收器
+ * 限时打卡追呼与冲刺闹钟广播接收器：
+ * 同步持有 PARTIAL_WAKE_LOCK 并在 onReceive 生命周期内完成 AlarmService 前台响铃拉起，
+ * 防止息屏 Doze 状态下异步协程未执行完 CPU 即重新休眠。
  */
 class SpotCheckAlarmReceiver : BroadcastReceiver() {
 
@@ -19,18 +22,32 @@ class SpotCheckAlarmReceiver : BroadcastReceiver() {
         val kind = intent.getStringExtra(EXTRA_ALARM_KIND) ?: KIND_CHASE
         val appContext = context.applicationContext
 
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                SpotCheckManager.onScheduledAlarmFired(
-                    context = appContext,
-                    taskId = taskId,
-                    alarmKind = kind
-                )
-            } catch (e: Exception) {
-                println("[SpotCheckAlarmReceiver] 追呼闹钟处理异常: ${e.message}")
-            } finally {
-                pendingResult.finish()
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = pm?.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "dakareminder:spot_chase_wl"
+        )?.apply {
+            setReferenceCounted(false)
+            runCatching { acquire(15_000L) }
+        }
+
+        try {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(8_000L) {
+                    SpotCheckManager.onScheduledAlarmFired(
+                        context = appContext,
+                        taskId = taskId,
+                        alarmKind = kind
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            println("[SpotCheckAlarmReceiver] 追呼闹钟处理异常: ${e.message}")
+        } finally {
+            runCatching {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock.release()
+                }
             }
         }
     }

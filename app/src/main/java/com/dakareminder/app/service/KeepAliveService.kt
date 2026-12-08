@@ -55,7 +55,7 @@ class KeepAliveService : Service() {
                 checkGuardService()
                 SmsInboxObserver.ensureRegistered(this@KeepAliveService)
                 ioScope.launch {
-                    runCatching { SpotCheckManager.scanRecentInboxSms(this@KeepAliveService, "常驻收件箱巡检") }
+                    runCatching { SpotCheckManager.checkActiveTaskInBackground(this@KeepAliveService) }
                 }
                 // 每 30 秒检查一次
                 handler?.postDelayed(this, 30000)

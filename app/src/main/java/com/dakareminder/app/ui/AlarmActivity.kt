@@ -190,6 +190,7 @@ class AlarmActivity : ComponentActivity() {
             finish()
             return
         }
+        closingByUser = false
         OverlayAlertService.hide(this)
         if (source.hasExtra(AlarmService.EXTRA_TITLE)) {
             titleState.value = source.getStringExtra(AlarmService.EXTRA_TITLE) ?: "打卡提醒"

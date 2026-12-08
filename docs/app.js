@@ -66,16 +66,16 @@
   // 4. APK QR Channel Switcher (Live HTTPS / Gitee)
   const qrRoutes = {
     live: {
-      src: "qr-live.png?v=1.18",
+      src: "qr-live.png?v=1.19",
       alt: "Android 正式版 APK HTTPS 官网直链下载二维码",
       caption: "手机扫码免登录高速直下",
-      url: "https://remind.332310086.xyz/downloads/daka-v1.18-release.apk",
+      url: "https://remind.332310086.xyz/downloads/daka-v1.19-release.apk",
     },
     gitee: {
-      src: "qr-gitee.png?v=1.18",
+      src: "qr-gitee.png?v=1.19",
       alt: "Android 正式版 APK 国内 Gitee 线路下载二维码",
       caption: "国内 Gitee 镜像扫码下载",
-      url: "https://gitee.com/hxcg3323/dakareminder/raw/main/docs/downloads/daka-v1.18-release.apk",
+      url: "https://gitee.com/hxcg3323/dakareminder/raw/main/docs/downloads/daka-v1.19-release.apk",
     },
   };
 

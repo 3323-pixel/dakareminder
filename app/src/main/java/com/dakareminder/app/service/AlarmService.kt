@@ -233,13 +233,12 @@ class AlarmService : Service() {
         // 尝试直接打开全屏提醒页面（部分系统会限制后台拉起）
         openAlarmActivity()
 
-        // 每轮最多响两分钟；即使页面和通知均不可见，也能自动结束。
-        if (timeoutRunnable == null) {
-            timeoutRunnable = Runnable {
-                DiagnosticsStore.recordAlarmDecision("本轮响铃达到两分钟，自动停止")
-                stopAlarm(recordDismiss = true)
-            }.also { handler.postDelayed(it, ForcedAlarmPolicy.MAX_RING_DURATION_MS) }
-        }
+        // 每轮最多响两分钟；每次新追呼触发均重置完整的 2 分钟响铃窗口。
+        timeoutRunnable?.let { handler.removeCallbacks(it) }
+        timeoutRunnable = Runnable {
+            DiagnosticsStore.recordAlarmDecision("本轮响铃达到两分钟，自动停止")
+            stopAlarm(recordDismiss = true)
+        }.also { handler.postDelayed(it, ForcedAlarmPolicy.MAX_RING_DURATION_MS) }
 
         // 播放音乐
         startMusic()

@@ -145,6 +145,9 @@ class DakaJobService : JobService() {
     }
 
     private suspend fun checkManualMode(intervalMinutes: Int): Boolean {
+        runCatching {
+            com.dakareminder.app.data.SpotCheckManager.checkActiveTaskInBackground(applicationContext)
+        }
         val currentDate = java.time.LocalDate.now().toString()
         val currentTime = java.time.LocalTime.now()
 

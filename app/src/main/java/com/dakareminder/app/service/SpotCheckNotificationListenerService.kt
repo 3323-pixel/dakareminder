@@ -50,7 +50,7 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         }
         // 连接瞬间扫描当前状态栏已存在的未读短信通知 + 收件箱最近短信
         runCatching { activeNotifications }.getOrNull()?.forEach { sbn ->
-            processStatusBarNotification(sbn)
+            processStatusBarNotification(sbn, isRealtimePost = false)
         }
         scope.launch {
             runCatching { SpotCheckManager.scanRecentInboxSms(appCtx, "通知服务启动扫描") }
@@ -58,18 +58,22 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        processStatusBarNotification(sbn)
+        processStatusBarNotification(sbn, isRealtimePost = true)
     }
 
-    private fun processStatusBarNotification(sbn: StatusBarNotification?) {
+    private fun processStatusBarNotification(
+        sbn: StatusBarNotification?,
+        isRealtimePost: Boolean
+    ) {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
         if (sbn.isOngoing) return
 
         val nowMillis = System.currentTimeMillis()
-        // 忽略超过 20 分钟前的旧历史未读通知（防止重启重连时回放昨日旧短信）
-        if (sbn.postTime > 0L && (nowMillis - sbn.postTime) > 20 * 60_000L) return
+        // 仅在服务重连回放旧通知时过滤 20 分钟前的历史通知；
+        // 实时新到达的 onNotificationPosted 绝不因已有联系人旧会话沿用早期 postTime 而丢弃！
+        if (!isRealtimePost && sbn.postTime > 0L && (nowMillis - sbn.postTime) > 20 * 60_000L) return
         val appCtx = applicationContext
         if (!ReminderRuntime.isEnabled(appCtx)) return
 
@@ -92,7 +96,8 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                         rawBody = combinedText,
                         sourceChannel = "通知栏监听",
                         isSimulatedTest = false,
-                        nowMillis = nowMillis
+                        nowMillis = nowMillis,
+                        isFreshArrival = isRealtimePost
                     )
                 }
                 // 任意外部通知到达时，若已授权读取短信，顺带联动扫描一次标准 Telephony.Sms 收件箱（覆盖通知被折叠/隐藏详情场景）

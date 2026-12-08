@@ -69,11 +69,13 @@ object SpotCheckManager {
     private val ACTIVE_TASK_KEY = stringPreferencesKey("active_spot_check_task_v1")
     private val HISTORY_LIST_KEY = stringPreferencesKey("spot_check_history_v1")
     private val LAST_SUMMARY_KEY = stringPreferencesKey("spot_check_last_event_summary_v1")
+    private val HANDLED_INBOX_IDS_KEY = stringPreferencesKey("spot_check_handled_sms_ids_v1")
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val ingestMutex = Mutex()
     private val recentFingerprints = LinkedHashMap<String, Long>()
-    private const val DEDUP_WINDOW_MS = 15 * 60_000L
+    // 90 秒跨通道防抖（合并同一条新短信同时触发的广播+通知栏+收件箱回调，同时允许 2 分钟后再次发送相同测试短信）
+    private const val DEDUP_WINDOW_MS = 90_000L
     private const val MAX_HISTORY_SIZE = 20
 
     // RequestCodes 8100..8110 独立于日常打卡 (1000..4000)，互不覆盖
@@ -207,7 +209,9 @@ object SpotCheckManager {
         rawBody: String,
         sourceChannel: String,
         isSimulatedTest: Boolean = false,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        isFreshArrival: Boolean = false,
+        inboxSmsId: Long? = null
     ): SpotCheckTask? = ingestMutex.withLock {
         val appContext = context.applicationContext
         if (!ReminderRuntime.isEnabled(appContext)) return@withLock null
@@ -217,31 +221,41 @@ object SpotCheckManager {
         val effectiveCfg = if (isSimulatedTest) rawCfg.copy(enabled = true) else rawCfg
         if (!effectiveCfg.enabled) return@withLock null
 
+        if (!isSimulatedTest && inboxSmsId != null) {
+            val handledIds = getHandledInboxSmsIds(appContext)
+            if (inboxSmsId in handledIds) {
+                return@withLock getActiveTaskOnce(appContext)
+            }
+        }
+
         val parsed = SpotCheckSmsParser.parse(
             sender = sender,
             rawText = rawBody,
             config = effectiveCfg,
-            receivedAtMillis = nowMillis
+            receivedAtMillis = nowMillis,
+            isFreshArrival = isFreshArrival
         ) ?: return@withLock null
 
         // 过滤通知栏重连回放的已过期历史短信（截止时间已过去超过 2 分钟）
         if (!isSimulatedTest && parsed.deadlineMillis < nowMillis - 2 * 60_000L) {
+            if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
             return@withLock null
         }
 
         val currentActive = getActiveTaskOnce(appContext)
 
         if (!isSimulatedTest) {
-            // 1. 内存近期指纹去重
+            // 1. 内存 90 秒多通道并发去重（同一条新短信同时命中通知栏+广播+收件箱时只建 1 单）
             pruneRecentFingerprints(nowMillis)
             val prevSeenAt = recentFingerprints[parsed.fingerprint]
             if (prevSeenAt != null && (nowMillis - prevSeenAt) <= DEDUP_WINDOW_MS) {
-                println("[SpotCheckManager] 双通道指纹去重命中，跳过重复触发: ${parsed.fingerprint}")
+                if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
+                println("[SpotCheckManager] 多通道 90s 指纹去重命中，跳过重复触发: ${parsed.fingerprint}")
                 return@withLock currentActive
             }
 
-            // 2. 与当前活跃待办核查单比对去重（同一截止时刻 ±90s 或归一化正文一致）
-            if (currentActive != null && !currentActive.isSimulatedTest) {
+            // 2. 与当前仍未确认且未超时的活跃待办比对去重（若当前卡片已超时，收到新短信允许直接覆盖刷新！）
+            if (currentActive != null && !currentActive.isSimulatedTest && currentActive.deadlineMillis > nowMillis) {
                 val sameDeadline = abs(currentActive.deadlineMillis - parsed.deadlineMillis) <= 90_000L
                 val sameTextRecent = (
                     SpotCheckSmsParser.buildNormalizedText(currentActive.rawBody) ==
@@ -249,26 +263,32 @@ object SpotCheckManager {
                     ) && (nowMillis - currentActive.receivedAtMillis) <= DEDUP_WINDOW_MS
                 if (currentActive.fingerprint == parsed.fingerprint || sameDeadline || sameTextRecent) {
                     recentFingerprints[parsed.fingerprint] = nowMillis
-                    println("[SpotCheckManager] 当前已有相同核查任务在倒计时中，跳过重复建单")
+                    if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
+                    println("[SpotCheckManager] 当前已有相同未超时期限任务在倒计时中，跳过重复建单")
                     return@withLock currentActive
                 }
             }
-            // 3. 与持久化历史记录比对去重（防止收件箱扫描重复触发已完成或已关闭的同条短信）
-            val historyRaw = appContext.spotCheckDataStore.data.first()[HISTORY_LIST_KEY]
-            val historyList = runCatching {
-                json.decodeFromString<List<SpotCheckTask>>(historyRaw ?: "[]")
-            }.getOrDefault(emptyList())
-            val alreadyHandledInHistory = historyList.any { hist ->
-                !hist.isSimulatedTest &&
-                    (nowMillis - hist.receivedAtMillis) <= 6 * 3600_000L &&
-                    (hist.fingerprint == parsed.fingerprint || abs(hist.deadlineMillis - parsed.deadlineMillis) <= 90_000L)
-            }
-            if (alreadyHandledInHistory) {
-                recentFingerprints[parsed.fingerprint] = nowMillis
-                return@withLock currentActive
+
+            // 3. 仅对非实时历史回放（!isFreshArrival）检查近 6 小时已完成历史，防止重启回放旧通知；
+            //    对于刚刚新收到的实时短信（isFreshArrival == true 或全新 inboxSmsId），即使正文与几分钟前测试过的完全一致也正常触发！
+            if (!isFreshArrival && inboxSmsId == null) {
+                val historyRaw = appContext.spotCheckDataStore.data.first()[HISTORY_LIST_KEY]
+                val historyList = runCatching {
+                    json.decodeFromString<List<SpotCheckTask>>(historyRaw ?: "[]")
+                }.getOrDefault(emptyList())
+                val alreadyHandledInHistory = historyList.any { hist ->
+                    !hist.isSimulatedTest &&
+                        (nowMillis - hist.receivedAtMillis) <= 6 * 3600_000L &&
+                        (hist.fingerprint == parsed.fingerprint || abs(hist.deadlineMillis - parsed.deadlineMillis) <= 90_000L)
+                }
+                if (alreadyHandledInHistory) {
+                    recentFingerprints[parsed.fingerprint] = nowMillis
+                    return@withLock currentActive
+                }
             }
 
             recentFingerprints[parsed.fingerprint] = nowMillis
+            if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
         }
 
         // 旧版 v1.16~v1.18 默认追呼间隔为 10 分钟；对未过期的限时提醒统一升级为更紧凑的 5 分钟默认节拍
@@ -326,6 +346,7 @@ object SpotCheckManager {
             completedAtMillis = nowMillis
         )
         val timeTag = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
+        recentFingerprints.clear()
         saveActiveTaskAndHistory(appContext, completedTask, "$timeTag 已确认完成限时打卡")
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
@@ -350,6 +371,7 @@ object SpotCheckManager {
         val dismissedTask = current.copy(dismissed = true)
         val timeTag = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).format(logTimeFmt)
         val note = if (current.isSimulatedTest) "$timeTag 已结束模拟测试" else "$timeTag 已手动关闭限时待办"
+        recentFingerprints.clear()
         saveActiveTaskAndHistory(appContext, dismissedTask, note)
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
@@ -481,7 +503,8 @@ object SpotCheckManager {
         var bracketCount = 0
         var matched = false
         val sinceMillis = nowMillis - 45 * 60_000L
-        val candidates = mutableListOf<Pair<String, String>>()
+        data class RawInboxRow(val id: Long, val sender: String, val body: String, val dateMillis: Long)
+        val candidates = mutableListOf<RawInboxRow>()
 
         runCatching {
             appContext.contentResolver.query(
@@ -491,19 +514,23 @@ object SpotCheckManager {
                 arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString(), sinceMillis.toString()),
                 "${Telephony.Sms.DATE} DESC"
             )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
                 val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
                 val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
                 var inspected = 0
                 while (cursor.moveToNext() && inspected < 15) {
                     inspected++
+                    val rowId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
                     val sender = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else ""
                     val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
+                    val smsDate = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
                     if (body.isBlank()) continue
                     totalCount++
                     if (body.contains("【") || body.contains("[") || body.contains("通知")) {
                         bracketCount++
                     }
-                    candidates += (sender to body)
+                    candidates += RawInboxRow(rowId, sender, body, smsDate)
                 }
             }
         }.onFailure { e ->
@@ -512,14 +539,17 @@ object SpotCheckManager {
 
         if (ReminderRuntime.isEnabled(appContext)) {
             val beforeActiveId = getActiveTaskOnce(appContext)?.id
-            for ((sender, body) in candidates) {
+            for (row in candidates) {
+                val isFreshRow = row.dateMillis > 0L && (nowMillis - row.dateMillis) in -120_000L..180_000L
                 val res = ingestCandidateMessage(
                     context = appContext,
-                    sender = sender,
-                    rawBody = body,
+                    sender = row.sender,
+                    rawBody = row.body,
                     sourceChannel = sourceChannel,
                     isSimulatedTest = false,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    isFreshArrival = isFreshRow,
+                    inboxSmsId = row.id.takeIf { it > 0L }
                 )
                 if (res != null && res.id != beforeActiveId) {
                     matched = true
@@ -729,6 +759,23 @@ object SpotCheckManager {
                 .take(MAX_HISTORY_SIZE)
             prefs[HISTORY_LIST_KEY] = json.encodeToString(merged)
             prefs[LAST_SUMMARY_KEY] = summary
+        }
+    }
+
+    private suspend fun getHandledInboxSmsIds(context: Context): Set<Long> {
+        val raw = context.spotCheckDataStore.data.first()[HANDLED_INBOX_IDS_KEY].orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    private suspend fun markInboxSmsIdHandled(context: Context, smsId: Long) {
+        context.spotCheckDataStore.edit { prefs ->
+            val oldList = prefs[HANDLED_INBOX_IDS_KEY]
+                .orEmpty()
+                .split(",")
+                .mapNotNull { it.trim().toLongOrNull() }
+            val merged = (listOf(smsId) + oldList.filterNot { it == smsId }).take(60)
+            prefs[HANDLED_INBOX_IDS_KEY] = merged.joinToString(",")
         }
     }
 

@@ -102,7 +102,8 @@ object SpotCheckSmsParser {
         rawText: String,
         config: SpotCheckConfig = SpotCheckConfig(),
         receivedAtMillis: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        isFreshArrival: Boolean = false
     ): ParseResult? {
         val cleanCfg = config.sanitized()
         if (!cleanCfg.enabled) return null
@@ -122,13 +123,25 @@ object SpotCheckSmsParser {
         val receivedZdt = Instant.ofEpochMilli(receivedAtMillis).atZone(zoneId)
         val receivedDate = receivedZdt.toLocalDate()
 
-        val (deadlineMillis, source) = extractDeadlineMillis(
+        var (deadlineMillis, source) = extractDeadlineMillis(
             text = collapsedText,
             receivedDate = receivedDate,
             receivedAtMillis = receivedAtMillis,
             fallbackDurationMinutes = cleanCfg.defaultDurationMinutes,
             zoneId = zoneId
         )
+
+        // 若是刚刚实时新收到的短信（如家人复制转发白天带旧时间戳的短信测试，或发送方模板日期滞后），
+        // 当提取出的绝对时间早于当前收到时间超过 2 分钟时，自动回退按短信内的相对时长（如“1小时内”）或默认时长起算！
+        if (isFreshArrival && deadlineMillis < receivedAtMillis - 2 * 60_000L) {
+            val relMins = extractRelativeDurationMinutes(collapsedText)?.coerceIn(5, 720)
+            deadlineMillis = if (relMins != null) {
+                receivedAtMillis + relMins * 60_000L
+            } else {
+                receivedAtMillis + cleanCfg.defaultDurationMinutes.coerceIn(10, 360) * 60_000L
+            }
+            source = if (relMins != null) DeadlineSource.RELATIVE_DURATION else DeadlineSource.FALLBACK_DEFAULT
+        }
 
         val normalizedForDedup = buildNormalizedText(collapsedText)
         val deadlineMinuteBucket = deadlineMillis / 60_000L

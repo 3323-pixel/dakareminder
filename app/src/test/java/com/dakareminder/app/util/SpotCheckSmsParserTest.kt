@@ -174,4 +174,21 @@ class SpotCheckSmsParserTest {
         }
         assertTrue("Expected >=7 follow-up chases in 30m window, got ${firedTimes.size}", firedTimes.size >= 7)
     }
+
+    @Test
+    fun freshArrivalWithCopiedPastTimestamp_fallsBackToRelativeOneHourDeadline() {
+        val nightNow = epochMs(2026, 12, 8, 21, 35, 0)
+        val copiedNoonSms = "【广东省社矫平台】信息化核查通知：请你收到此信息后，使用运营商信息化核查APP或微信小程序在1小时(2026-12-08 12:32:04前)内完成人脸签到。"
+
+        // 1. 历史回放模式 (isFreshArrival = false) -> 保持原 12:32:04 过期时间以便被防重放拦截，避免重启误响
+        val historical = SpotCheckSmsParser.parse("13800138000", copiedNoonSms, SpotCheckConfig(), nightNow, zone, isFreshArrival = false)
+        assertNotNull(historical)
+        assertEquals(epochMs(2026, 12, 8, 12, 32, 4), historical!!.deadlineMillis)
+
+        // 2. 实时新收到模式 (isFreshArrival = true) -> 自动识别括号内 12:32:04 已过期，回退按“1小时内”从 21:35 起算至 22:35！
+        val fresh = SpotCheckSmsParser.parse("13800138000", copiedNoonSms, SpotCheckConfig(), nightNow, zone, isFreshArrival = true)
+        assertNotNull(fresh)
+        assertEquals(nightNow + 60 * 60_000L, fresh!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.RELATIVE_DURATION, fresh.deadlineSource)
+    }
 }

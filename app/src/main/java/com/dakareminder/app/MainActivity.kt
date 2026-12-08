@@ -52,12 +52,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dakareminder.app.auth.DakaAccountHelper
 import com.dakareminder.app.data.SettingsRepository
 import com.dakareminder.app.data.SignPlatformLaunchTracker
+import com.dakareminder.app.data.SpotCheckManager
 import com.dakareminder.app.data.TemporaryReminder
 import com.dakareminder.app.data.TemporaryReminderStore
 import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.KeepAliveService
 import com.dakareminder.app.service.AlarmService
 import com.dakareminder.app.service.DakaWorkerScheduler
+import com.dakareminder.app.service.SpotCheckNotificationListenerService
+import com.dakareminder.app.ui.screen.ActiveSpotCheckHomeCard
 import com.dakareminder.app.ui.screen.CalibrateSignTimeDialog
 import com.dakareminder.app.ui.screen.CaptchaDialog
 import com.dakareminder.app.ui.screen.DiagnosticsCard
@@ -105,7 +108,11 @@ class MainActivity : ComponentActivity() {
             }
             startPeriodicWork()
             scheduleExactAlarms()
-            lifecycleScope.launch { TemporaryReminderStore(this@MainActivity).rescheduleAll() }
+            SpotCheckNotificationListenerService.ensureReboundIfPermitted(this)
+            lifecycleScope.launch {
+                TemporaryReminderStore(this@MainActivity).rescheduleAll()
+                SpotCheckManager.rescheduleActiveTaskIfNeeded(this@MainActivity)
+            }
         }
 
         setContent {
@@ -156,6 +163,52 @@ class MainActivity : ComponentActivity() {
                 var alarmVolumePercent by remember { mutableIntStateOf(readAlarmVolumePercent(context)) }
                 var isPowerSaveMode by remember { mutableStateOf(readPowerSaveMode(context)) }
                 var externalLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastLaunch) }
+                var spotCheckLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastSpotCheckLaunch) }
+                var spotCheckListenerGranted by remember { mutableStateOf(SpotCheckManager.isNotificationListenerEnabled(context)) }
+                var spotCheckSmsGranted by remember { mutableStateOf(SpotCheckManager.isSmsPermissionGranted(context)) }
+
+                val smsPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
+                    if (granted) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "短信广播权限已授权（小米手机建议在应用权限中同步允许“通知类短信”）",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            "若系统提示“受限设置”，请先在应用详情页右上角允许受限设置后再开启短信权限",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        openPermissionSettings(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        )
+                    }
+                }
+
+                fun launchPlatformForSpotCheck(spotCheckId: String) {
+                    val target = uiState.signAppTarget
+                    if (SettingsRepository.isManualOnly(target)) {
+                        SignPlatformLaunchTracker.recordSpotCheck(spotCheckId, "官方平台")
+                        spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
+                        android.widget.Toast.makeText(context, "请自行前往当地官方平台完成核查，完成后回本应用确认", android.widget.Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val intent = SettingsRepository.createLaunchIntent(context, target)
+                    if (intent != null) {
+                        val name = SettingsRepository.resolveShortPlatformName(context, target)
+                        SignPlatformLaunchTracker.recordSpotCheck(spotCheckId, name)
+                        spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            android.widget.Toast.makeText(context, "无法打开所选平台，请在设置中重新选择", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        android.widget.Toast.makeText(context, "打卡平台未安装或无法打开，请在设置中重新选择", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
 
                 fun launchSelectedPlatform(periodIndex: Int) {
                     if (uiState.checkInRuleConfig.resolvedMode() != CheckInRuleMode.FIXED) {
@@ -211,6 +264,9 @@ class MainActivity : ComponentActivity() {
                             alarmVolumePercent = readAlarmVolumePercent(context)
                             isPowerSaveMode = readPowerSaveMode(context)
                             externalLaunchCtx = SignPlatformLaunchTracker.lastLaunch
+                            spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
+                            spotCheckListenerGranted = SpotCheckManager.isNotificationListenerEnabled(context)
+                            spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
                             viewModel.refreshOnResume()
                         }
                     }
@@ -396,6 +452,59 @@ class MainActivity : ComponentActivity() {
                                 Text("校准上次时间")
                             }
                         }
+                    )
+                }
+
+                // 突击核查完成二次确认 + 算术验证码弹窗
+                if (uiState.showSpotCheckPreConfirm && uiState.activeSpotCheck != null) {
+                    val activeSpot = uiState.activeSpotCheck!!
+                    val target = uiState.signAppTarget
+                    val isManualOnly = SettingsRepository.isManualOnly(target)
+                    AlertDialog(
+                        onDismissRequest = { viewModel.cancelSpotCheckConfirm() },
+                        title = { Text("确认已完成突击核查？") },
+                        text = {
+                            Text("请确认您已经在官方 APP 或微信小程序中完成了本次人脸核查签到。确认后将停止本次核查的后续追呼闹钟。")
+                        },
+                        confirmButton = {
+                            Button(onClick = { viewModel.proceedSpotCheckToCaptcha() }) {
+                                Text("已完成核查")
+                            }
+                        },
+                        dismissButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!isManualOnly) {
+                                    TextButton(onClick = {
+                                        viewModel.cancelSpotCheckConfirm()
+                                        launchPlatformForSpotCheck(activeSpot.id)
+                                    }) {
+                                        Text("去核查")
+                                    }
+                                }
+                                OutlinedButton(onClick = { viewModel.cancelSpotCheckConfirm() }) {
+                                    Text("还没做")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (uiState.showSpotCheckCaptcha && uiState.activeSpotCheck != null) {
+                    CaptchaDialog(
+                        periodName = "突击核查人脸签到",
+                        enableActualTimePicker = false,
+                        onConfirm = {
+                            viewModel.confirmSpotCheckCompleted()
+                            spotCheckLaunchCtx = null
+                            android.widget.Toast.makeText(context, "突击核查已确认完成，追呼闹钟已解除", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onConfirmWithTime = { _, _ ->
+                            viewModel.confirmSpotCheckCompleted()
+                            spotCheckLaunchCtx = null
+                            android.widget.Toast.makeText(context, "突击核查已确认完成，追呼闹钟已解除", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onDismiss = { viewModel.cancelSpotCheckConfirm() },
+                        isSubmitting = false
                     )
                 }
 
@@ -702,12 +811,14 @@ class MainActivity : ComponentActivity() {
                             val allCompletedToday = totalTargetCount > 0 && manualCompletedCount >= totalTargetCount
                             var currentTime by remember { mutableStateOf(LocalTime.now()) }
                             var currentDayStr by remember { mutableStateOf(LocalDate.now().toString()) }
+                            var nowEpochMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
                             // 每秒更新时间，并在整分切换（如 12:00:00 极限截止 / 满间隔解锁）及跨午夜时即时刷新槽位状态
                             LaunchedEffect(Unit) {
                                 var lastMinuteKey = currentTime.hour * 60 + currentTime.minute
                                 while (true) {
                                     kotlinx.coroutines.delay(1000)
+                                    nowEpochMillis = System.currentTimeMillis()
                                     val nowLocal = LocalTime.now()
                                     currentTime = nowLocal
                                     val todayNow = LocalDate.now().toString()
@@ -872,7 +983,56 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
-                                // 2. 外部平台返回确认承接条（10 分钟内切回且未完成时显示）
+                                // 2a. 置顶最高优先级：突击核查短信待办倒计时卡（收到 1068 核查短信未确认前始终醒目置顶）
+                                val spotRet = spotCheckLaunchCtx
+                                val activeSpot = uiState.activeSpotCheck
+                                if (spotRet != null &&
+                                    activeSpot != null &&
+                                    activeSpot.id == spotRet.spotCheckId &&
+                                    (nowEpochMillis - spotRet.launchedAtMillis) <= 1800_000L
+                                ) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("刚从「${spotRet.platformName}」返回", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                Text("已完成本次突击人脸核查？立即验证解除追呼", fontSize = 11.sp)
+                                            }
+                                            Button(onClick = { viewModel.requestCompleteSpotCheck() }) {
+                                                Text("确认核查", fontSize = 12.sp)
+                                            }
+                                            IconButton(onClick = {
+                                                SignPlatformLaunchTracker.clearSpotCheck()
+                                                spotCheckLaunchCtx = null
+                                            }) {
+                                                Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeSpot != null) {
+                                    ActiveSpotCheckHomeCard(
+                                        task = activeSpot,
+                                        nowMillis = nowEpochMillis,
+                                        signAppTarget = uiState.signAppTarget,
+                                        chaseIntervalMinutes = uiState.spotCheckConfig.chaseIntervalMinutes,
+                                        onLaunchPlatform = { launchPlatformForSpotCheck(activeSpot.id) },
+                                        onConfirmComplete = { viewModel.requestCompleteSpotCheck() },
+                                        onDismissTestOrExpired = {
+                                            viewModel.dismissSpotCheckTask()
+                                            spotCheckLaunchCtx = null
+                                        }
+                                    )
+                                }
+
+                                // 2b. 外部平台返回确认承接条（10 分钟内切回且未完成时显示）
                                 val retCtx = externalLaunchCtx
                                 if (retCtx != null &&
                                     (System.currentTimeMillis() - retCtx.launchedAtMillis) <= 600_000L &&
@@ -1222,6 +1382,27 @@ class MainActivity : ComponentActivity() {
                             onTestGuardian = { key, name -> viewModel.testGuardianNotification(key, name) },
                             onChooseAlarmSound = { alarmSoundLauncher.launch(arrayOf("audio/mpeg", "audio/*")) },
                             onClearAlarmSound = { viewModel.clearAlarmSound() },
+                            spotCheckConfig = uiState.spotCheckConfig,
+                            spotCheckNotificationListenerGranted = spotCheckListenerGranted,
+                            spotCheckSmsGranted = spotCheckSmsGranted,
+                            lastSpotCheckSummary = uiState.lastSpotCheckSummary,
+                            onSaveSpotCheckConfig = { cfg -> viewModel.saveSpotCheckConfig(cfg) },
+                            onRequestSpotCheckNotificationListener = {
+                                openPermissionSettings(SpotCheckManager.createNotificationListenerSettingsIntent(context))
+                            },
+                            onRequestSpotCheckSmsPermission = {
+                                if (SpotCheckManager.isSmsPermissionGranted(context)) {
+                                    openPermissionSettings(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                    )
+                                } else {
+                                    smsPermissionLauncher.launch(android.Manifest.permission.RECEIVE_SMS)
+                                }
+                            },
+                            onSimulateSpotCheck = {
+                                selectedTab = 0
+                                viewModel.triggerSimulatedSpotCheck()
+                            },
                             updateState = updateState,
                             onCheckUpdate = { viewModel.checkForUpdateManual() },
                             onDownloadUpdate = { viewModel.downloadAvailableUpdate() },
@@ -1308,7 +1489,11 @@ class MainActivity : ComponentActivity() {
         recordCapabilitySnapshot()
         if (ReminderRuntime.isEnabled(this)) {
             scheduleExactAlarms()
-            lifecycleScope.launch { TemporaryReminderStore(this@MainActivity).rescheduleAll() }
+            SpotCheckNotificationListenerService.ensureReboundIfPermitted(this)
+            lifecycleScope.launch {
+                TemporaryReminderStore(this@MainActivity).rescheduleAll()
+                SpotCheckManager.rescheduleActiveTaskIfNeeded(this@MainActivity)
+            }
         }
     }
 

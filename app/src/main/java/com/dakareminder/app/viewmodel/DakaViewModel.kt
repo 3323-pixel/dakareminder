@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.dakareminder.app.data.ManualSignManager
 import com.dakareminder.app.data.SettingsCache
 import com.dakareminder.app.data.SettingsRepository
+import com.dakareminder.app.data.SpotCheckManager
+import com.dakareminder.app.data.SpotCheckTask
 import com.dakareminder.app.data.TimePeriodSettings
 import com.dakareminder.app.data.TemporaryReminderStore
 import com.dakareminder.app.data.TemporaryReminder
@@ -14,6 +16,8 @@ import com.dakareminder.app.util.AppConstants
 import com.dakareminder.app.util.SignCacheManager
 import com.dakareminder.app.util.ReminderStateRepository
 import com.dakareminder.app.util.SignChecker
+import com.dakareminder.app.util.SpotCheckConfig
+import com.dakareminder.app.util.SpotCheckSmsParser
 import com.dakareminder.app.service.DakaJobService
 import com.dakareminder.app.service.DakaWorkerScheduler
 import com.dakareminder.app.update.AppUpdateManager
@@ -64,7 +68,12 @@ data class DakaUiState(
     val lastGuardianPushSummary: String = "",
     val isTestingGuardian: Boolean = false,
     val alarmSoundUri: String = "",
-    val alarmSoundName: String = ""
+    val alarmSoundName: String = "",
+    val spotCheckConfig: SpotCheckConfig = SpotCheckConfig(),
+    val activeSpotCheck: SpotCheckTask? = null,
+    val lastSpotCheckSummary: String = "",
+    val showSpotCheckPreConfirm: Boolean = false,
+    val showSpotCheckCaptcha: Boolean = false
 )
 
 class DakaViewModel(application: Application) : AndroidViewModel(application) {
@@ -96,6 +105,95 @@ class DakaViewModel(application: Application) : AndroidViewModel(application) {
         loadTempReminders()
         loadGuardianSettings()
         loadAlarmSoundSettings()
+        loadSpotCheckState()
+    }
+
+    private fun loadSpotCheckState() {
+        viewModelScope.launch {
+            settingsRepository.spotCheckConfig.collect { cfg ->
+                _uiState.update { it.copy(spotCheckConfig = cfg) }
+            }
+        }
+        viewModelScope.launch {
+            SpotCheckManager.observeActiveTask(context).collect { task ->
+                _uiState.update { it.copy(activeSpotCheck = task) }
+            }
+        }
+        viewModelScope.launch {
+            SpotCheckManager.observeLastSummary(context).collect { summary ->
+                _uiState.update { it.copy(lastSpotCheckSummary = summary) }
+            }
+        }
+    }
+
+    fun saveSpotCheckConfig(newConfig: SpotCheckConfig) {
+        viewModelScope.launch {
+            val clean = newConfig.sanitized()
+            settingsRepository.saveSpotCheckConfig(clean)
+            _uiState.update { it.copy(spotCheckConfig = clean) }
+            SpotCheckManager.rescheduleActiveTaskIfNeeded(context)
+        }
+    }
+
+    fun triggerSimulatedSpotCheck() {
+        viewModelScope.launch {
+            val sampleSms = SpotCheckSmsParser.buildSimulatedSmsBody()
+            SpotCheckManager.ingestCandidateMessage(
+                context = context,
+                sender = "106847962888",
+                rawBody = sampleSms,
+                sourceChannel = "模拟测试",
+                isSimulatedTest = true
+            )
+        }
+    }
+
+    fun requestCompleteSpotCheck() {
+        if (_uiState.value.activeSpotCheck != null) {
+            _uiState.update { it.copy(showSpotCheckPreConfirm = true) }
+        }
+    }
+
+    fun proceedSpotCheckToCaptcha() {
+        _uiState.update {
+            it.copy(
+                showSpotCheckPreConfirm = false,
+                showSpotCheckCaptcha = true
+            )
+        }
+    }
+
+    fun cancelSpotCheckConfirm() {
+        _uiState.update {
+            it.copy(
+                showSpotCheckPreConfirm = false,
+                showSpotCheckCaptcha = false
+            )
+        }
+    }
+
+    fun confirmSpotCheckCompleted() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    showSpotCheckPreConfirm = false,
+                    showSpotCheckCaptcha = false
+                )
+            }
+            SpotCheckManager.completeActiveTask(context)
+        }
+    }
+
+    fun dismissSpotCheckTask() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    showSpotCheckPreConfirm = false,
+                    showSpotCheckCaptcha = false
+                )
+            }
+            SpotCheckManager.dismissActiveTask(context)
+        }
     }
 
     private fun loadCheckInRuleConfig() {

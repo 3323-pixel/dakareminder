@@ -53,6 +53,7 @@ object ReminderRuntime {
         // Persist before stopping anything so destruction callbacks cannot restart services.
         setEnabled(appContext, false)
         ExactAlarmScheduler.cancelAllAlarms(appContext)
+        com.dakareminder.app.data.SpotCheckManager.cancelAllSpotCheckAlarms(appContext)
         DakaJobService.cancelJob(appContext)
         DakaWorkerScheduler.cancelAll(appContext)
         DakaAccountHelper.cancelSync(appContext)

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.dakareminder.app.util.CheckInRuleConfig
+import com.dakareminder.app.util.SpotCheckConfig
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -29,8 +30,18 @@ object SignPlatformLaunchTracker {
         val launchedAtMillis: Long
     )
 
+    data class SpotCheckLaunchContext(
+        val spotCheckId: String,
+        val platformName: String,
+        val launchedAtMillis: Long
+    )
+
     @Volatile
     var lastLaunch: LaunchContext? = null
+        private set
+
+    @Volatile
+    var lastSpotCheckLaunch: SpotCheckLaunchContext? = null
         private set
 
     fun record(periodIndex: Int, platformName: String, nowMillis: Long = System.currentTimeMillis()) {
@@ -38,8 +49,17 @@ object SignPlatformLaunchTracker {
         lastLaunch = LaunchContext(periodIndex, platformName, nowMillis)
     }
 
+    fun recordSpotCheck(spotCheckId: String, platformName: String, nowMillis: Long = System.currentTimeMillis()) {
+        if (spotCheckId.isBlank()) return
+        lastSpotCheckLaunch = SpotCheckLaunchContext(spotCheckId, platformName, nowMillis)
+    }
+
     fun clear() {
         lastLaunch = null
+    }
+
+    fun clearSpotCheck() {
+        lastSpotCheckLaunch = null
     }
 }
 
@@ -60,6 +80,7 @@ class SettingsRepository(private val context: Context) {
         private val ALARM_SOUND_URI_KEY = stringPreferencesKey("alarm_sound_uri")
         private val ALARM_SOUND_NAME_KEY = stringPreferencesKey("alarm_sound_name")
         private val CHECK_IN_RULE_JSON_KEY = stringPreferencesKey("check_in_rule_config_v1")
+        private val SPOT_CHECK_CONFIG_JSON_KEY = stringPreferencesKey("spot_check_config_v1")
         private val ruleJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         fun isManualOnly(target: String): Boolean =
@@ -232,6 +253,26 @@ class SettingsRepository(private val context: Context) {
             preferences[CHECK_IN_RULE_JSON_KEY] = encoded
         }
         SettingsCache.updateCheckInRuleConfig(clean)
+    }
+
+    val spotCheckConfig: Flow<SpotCheckConfig> = context.dataStore.data.map { preferences ->
+        val raw = preferences[SPOT_CHECK_CONFIG_JSON_KEY].orEmpty()
+        if (raw.isBlank()) {
+            SpotCheckConfig()
+        } else {
+            runCatching { ruleJson.decodeFromString<SpotCheckConfig>(raw).sanitized() }
+                .getOrDefault(SpotCheckConfig())
+        }
+    }
+
+    suspend fun getSpotCheckConfigOnce(): SpotCheckConfig = spotCheckConfig.first()
+
+    suspend fun saveSpotCheckConfig(config: SpotCheckConfig) {
+        val clean = config.sanitized()
+        val encoded = ruleJson.encodeToString(clean)
+        context.dataStore.edit { preferences ->
+            preferences[SPOT_CHECK_CONFIG_JSON_KEY] = encoded
+        }
     }
 
     suspend fun clearAlarmSound() {

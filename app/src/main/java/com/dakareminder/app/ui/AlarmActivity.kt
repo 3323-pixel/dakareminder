@@ -66,11 +66,13 @@ class AlarmActivity : ComponentActivity() {
 
     private var reminderId: String = ""
     private var periodIndex: Int = -1
+    private var spotCheckId: String = ""
     private var closingByUser: Boolean = false
     private val titleState = mutableStateOf("打卡提醒")
     private val messageState = mutableStateOf("请及时完成今日打卡")
     private val canSnoozeState = mutableStateOf(false)
     private val reminderIdState = mutableStateOf("")
+    private val spotCheckIdState = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +85,9 @@ class AlarmActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (reminderId.isNotBlank()) {
+                if (spotCheckId.isNotBlank()) {
+                    stopAlarmAndFinish(recordDismiss = true, spotCheckId = spotCheckId)
+                } else if (reminderId.isNotBlank()) {
                     stopAlarmAndFinish(recordDismiss = false)
                 } else {
                     stopAlarmAndFinish(periodIndex = periodIndex)
@@ -119,18 +123,21 @@ class AlarmActivity : ComponentActivity() {
             val message by messageState
             val canSnooze by canSnoozeState
             val currentReminderId by reminderIdState
+            val currentSpotCheckId by spotCheckIdState
+            val isSpotCheck = currentSpotCheckId.isNotBlank()
 
-            LaunchedEffect(Unit) {
+            LaunchedEffect(isSpotCheck) {
                 signCount = ManualSignManager(this@AlarmActivity).getTodaySignCount()
                 val target = withContext(Dispatchers.IO) {
                     SettingsRepository(this@AlarmActivity).signAppPackage.first()
                 }
+                val actionVerb = if (isSpotCheck) "完成核查" else "打卡"
                 signButtonLabel = when {
-                    SettingsRepository.isManualOnly(target) -> "去官方平台打卡"
-                    SettingsRepository.isWebUrl(target) -> "打开打卡网页"
-                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」打卡"
+                    SettingsRepository.isManualOnly(target) -> "去官方平台$actionVerb"
+                    SettingsRepository.isWebUrl(target) -> "打开网页$actionVerb"
+                    else -> "去「${SettingsRepository.resolveShortPlatformName(this@AlarmActivity, target)}」$actionVerb"
                 }
-                println("[AlarmActivity] signCount=$signCount")
+                println("[AlarmActivity] signCount=$signCount, isSpotCheck=$isSpotCheck")
             }
 
             DakaTheme {
@@ -140,9 +147,12 @@ class AlarmActivity : ComponentActivity() {
                     message = message,
                     goSignLabel = signButtonLabel,
                     canSnooze = canSnooze,
-                    isScheduleReminder = currentReminderId.isNotBlank(),
+                    isScheduleReminder = currentReminderId.isNotBlank() && !isSpotCheck,
+                    isSpotCheckAlert = isSpotCheck,
                     onGoSign = {
-                        if (currentReminderId.isNotBlank()) {
+                        if (isSpotCheck) {
+                            openSignAppAndFinish(periodIndex = -1, spotCheckId = currentSpotCheckId)
+                        } else if (currentReminderId.isNotBlank()) {
                             lifecycleScope.launch {
                                 TemporaryReminderStore(this@AlarmActivity).completeReminder(currentReminderId)
                                 stopAlarmAndFinish(recordDismiss = false)
@@ -151,7 +161,9 @@ class AlarmActivity : ComponentActivity() {
                             openSignAppAndFinish(periodIndex)
                         }
                     },
-                    onDismiss = { stopAlarmAndFinish(periodIndex = periodIndex) },
+                    onDismiss = {
+                        stopAlarmAndFinish(periodIndex = periodIndex, spotCheckId = currentSpotCheckId)
+                    },
                     onSnooze = {
                         if (currentReminderId.isNotBlank()) {
                             lifecycleScope.launch {
@@ -196,6 +208,10 @@ class AlarmActivity : ComponentActivity() {
         if (source.hasExtra(AlarmService.EXTRA_PERIOD_INDEX)) {
             periodIndex = source.getIntExtra(AlarmService.EXTRA_PERIOD_INDEX, -1)
         }
+        if (source.hasExtra(AlarmService.EXTRA_SPOT_CHECK_ID)) {
+            spotCheckId = source.getStringExtra(AlarmService.EXTRA_SPOT_CHECK_ID) ?: ""
+            spotCheckIdState.value = spotCheckId
+        }
     }
 
     override fun onResume() {
@@ -214,24 +230,32 @@ class AlarmActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun openSignAppAndFinish(periodIndex: Int) {
+    private fun openSignAppAndFinish(periodIndex: Int, spotCheckId: String = "") {
         lifecycleScope.launch {
             try {
                 val selectedTarget = withContext(Dispatchers.IO) {
                     SettingsRepository(this@AlarmActivity).signAppPackage.first()
                 }
                 if (SettingsRepository.isManualOnly(selectedTarget)) {
-                    com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, "官方平台")
-                    Toast.makeText(this@AlarmActivity, "请自行打开当地官方打卡平台，完成后返回本应用确认", Toast.LENGTH_LONG).show()
-                    stopAlarmAndFinish(periodIndex = periodIndex)
+                    if (spotCheckId.isNotBlank()) {
+                        com.dakareminder.app.data.SignPlatformLaunchTracker.recordSpotCheck(spotCheckId, "官方平台")
+                    } else {
+                        com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, "官方平台")
+                    }
+                    Toast.makeText(this@AlarmActivity, "请自行打开当地官方核查/打卡平台，完成后返回本应用确认", Toast.LENGTH_LONG).show()
+                    stopAlarmAndFinish(periodIndex = periodIndex, spotCheckId = spotCheckId)
                     return@launch
                 }
                 val intent = SettingsRepository.createLaunchIntent(this@AlarmActivity, selectedTarget)
                 if (intent != null) {
                     val platformName = SettingsRepository.resolveShortPlatformName(this@AlarmActivity, selectedTarget)
-                    com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, platformName)
+                    if (spotCheckId.isNotBlank()) {
+                        com.dakareminder.app.data.SignPlatformLaunchTracker.recordSpotCheck(spotCheckId, platformName)
+                    } else {
+                        com.dakareminder.app.data.SignPlatformLaunchTracker.record(periodIndex, platformName)
+                    }
                     startActivity(intent)
-                    stopAlarmAndFinish(periodIndex = periodIndex)
+                    stopAlarmAndFinish(periodIndex = periodIndex, spotCheckId = spotCheckId)
                 } else {
                     Toast.makeText(this@AlarmActivity, "打卡平台未安装或无法打开，请在设置中重新选择", Toast.LENGTH_LONG).show()
                 }
@@ -242,7 +266,11 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun stopAlarmAndFinish(recordDismiss: Boolean = true, periodIndex: Int = -1) {
+    private fun stopAlarmAndFinish(
+        recordDismiss: Boolean = true,
+        periodIndex: Int = -1,
+        spotCheckId: String = ""
+    ) {
         if (closingByUser) return
         closingByUser = true
         println("[AlarmActivity] 停止闹钟并关闭")
@@ -253,11 +281,15 @@ class AlarmActivity : ComponentActivity() {
                     com.dakareminder.app.util.DiagnosticsStore.recordAlarmDismissTime()
                     com.dakareminder.app.util.SignCacheManager.init(this@AlarmActivity)
                     com.dakareminder.app.util.SignCacheManager.saveLastDismissTime(System.currentTimeMillis())
-                    ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
-                    if (periodIndex >= 0) {
-                        val alreadyDone = ManualSignManager(this@AlarmActivity).isPeriodCompleted(periodIndex)
-                        if (!alreadyDone) {
-                            ExactAlarmScheduler.scheduleNextFollowUpAlarm(this@AlarmActivity, periodIndex)
+                    if (spotCheckId.isNotBlank()) {
+                        com.dakareminder.app.data.SpotCheckManager.rescheduleActiveTaskIfNeeded(this@AlarmActivity)
+                    } else {
+                        ReminderStateRepository.markPeriodDismissed(this@AlarmActivity)
+                        if (periodIndex >= 0) {
+                            val alreadyDone = ManualSignManager(this@AlarmActivity).isPeriodCompleted(periodIndex)
+                            if (!alreadyDone) {
+                                ExactAlarmScheduler.scheduleNextFollowUpAlarm(this@AlarmActivity, periodIndex)
+                            }
                         }
                     }
                 } else {
@@ -289,6 +321,7 @@ fun AlarmScreen(
     goSignLabel: String = "去官方平台打卡",
     canSnooze: Boolean,
     isScheduleReminder: Boolean,
+    isSpotCheckAlert: Boolean = false,
     onGoSign: () -> Unit,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit
@@ -311,13 +344,17 @@ fun AlarmScreen(
         label = "scale"
     )
 
+    val bgColors = if (isSpotCheckAlert) {
+        listOf(Color(0xFFD32F2F).copy(alpha = 0.92f), Color(0xFF7B1FA2).copy(alpha = 0.85f))
+    } else {
+        listOf(Color(0xFF2196F3).copy(alpha = 0.85f), Color(0xFF9C27B0).copy(alpha = 0.72f))
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF2196F3).copy(alpha = 0.85f), Color(0xFF9C27B0).copy(alpha = 0.72f))
-                )
+                Brush.linearGradient(colors = bgColors)
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -352,9 +389,9 @@ fun AlarmScreen(
                 Text(text = "🔔", fontSize = 68.sp, modifier = Modifier.scale(scale))
             }
 
-            Text(text = title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2)
+            Text(text = title, fontSize = if (isSpotCheckAlert) 32.sp else 40.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2)
 
-            if (!isScheduleReminder) {
+            if (!isScheduleReminder && !isSpotCheckAlert) {
                 Text(text = "当前已打卡 $signCount 次", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.92f))
             }
 
@@ -395,7 +432,12 @@ fun AlarmScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.22f)),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text(text = "我知道了", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        text = if (isSpotCheckAlert) "稍后处理（未确认将继续追呼）" else "我知道了",
+                        fontSize = if (isSpotCheckAlert) 17.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
             }
         }

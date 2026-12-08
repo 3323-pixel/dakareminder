@@ -62,7 +62,9 @@ class BootReceiver : BroadcastReceiver() {
 
                     DiagnosticsStore.init(context)
                     TemporaryReminderStore(context).rescheduleAll()
-                    DiagnosticsStore.recordTempReminderSchedule("开机后已重调度临时提醒")
+                    com.dakareminder.app.data.SpotCheckManager.rescheduleActiveTaskIfNeeded(context)
+                    com.dakareminder.app.service.SpotCheckNotificationListenerService.ensureReboundIfPermitted(context)
+                    DiagnosticsStore.recordTempReminderSchedule("开机后已重调度临时提醒与突击核查")
                 } catch (e: Exception) {
                     println("[BootReceiver] 异步初始化异常: ${e.message}")
                     // Fallback: schedule with default interval

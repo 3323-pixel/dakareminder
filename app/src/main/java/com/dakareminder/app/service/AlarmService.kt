@@ -44,6 +44,7 @@ class AlarmService : Service() {
     private var currentReminderId: String = ""
     private var currentCanSnooze: Boolean = false
     private var currentPeriodIndex: Int = -1
+    private var currentSpotCheckId: String = ""
     private val popupCheckDelayMs = 1500L
     private var musicScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var musicLoadJob: Job? = null
@@ -60,6 +61,7 @@ class AlarmService : Service() {
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_CAN_SNOOZE = "extra_can_snooze"
         const val EXTRA_PERIOD_INDEX = "extra_period_index"
+        const val EXTRA_SPOT_CHECK_ID = "extra_spot_check_id"
 
         @Volatile
         var isRinging: Boolean = false
@@ -69,6 +71,10 @@ class AlarmService : Service() {
         @Volatile private var ringingReminderId: String = ""
         @Volatile private var ringingCanSnooze: Boolean = false
         @Volatile private var ringingPeriodIndex: Int = -1
+        @Volatile private var ringingSpotCheckId: String = ""
+
+        fun isRingingForSpotCheck(taskId: String): Boolean =
+            isRinging && taskId.isNotBlank() && ringingSpotCheckId == taskId
 
         fun ringingAlarmIntent(context: Context): Intent {
             return Intent(context, AlarmActivity::class.java).apply {
@@ -82,6 +88,7 @@ class AlarmService : Service() {
                 putExtra(EXTRA_REMINDER_ID, ringingReminderId)
                 putExtra(EXTRA_CAN_SNOOZE, ringingCanSnooze)
                 putExtra(EXTRA_PERIOD_INDEX, ringingPeriodIndex)
+                putExtra(EXTRA_SPOT_CHECK_ID, ringingSpotCheckId)
             }
         }
 
@@ -91,7 +98,8 @@ class AlarmService : Service() {
             message: String = "请及时完成今日打卡",
             reminderId: String = "",
             canSnooze: Boolean = false,
-            periodIndex: Int = -1
+            periodIndex: Int = -1,
+            spotCheckId: String = ""
         ) {
             if (!ReminderRuntime.isEnabled(context)) return
             val intent = Intent(context, AlarmService::class.java).apply {
@@ -101,6 +109,7 @@ class AlarmService : Service() {
                 putExtra(EXTRA_REMINDER_ID, reminderId)
                 putExtra(EXTRA_CAN_SNOOZE, canSnooze)
                 putExtra(EXTRA_PERIOD_INDEX, periodIndex)
+                putExtra(EXTRA_SPOT_CHECK_ID, spotCheckId)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -121,7 +130,8 @@ class AlarmService : Service() {
                         message = message,
                         reminderId = reminderId,
                         canSnooze = canSnooze,
-                        periodIndex = periodIndex
+                        periodIndex = periodIndex,
+                        spotCheckId = spotCheckId
                     )
                 }.onFailure { fallbackError ->
                     println("[AlarmService] 普通通知兜底失败: ${fallbackError.message}")
@@ -180,6 +190,7 @@ class AlarmService : Service() {
                 currentReminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: ""
                 currentCanSnooze = intent.getBooleanExtra(EXTRA_CAN_SNOOZE, false)
                 currentPeriodIndex = intent.getIntExtra(EXTRA_PERIOD_INDEX, -1)
+                currentSpotCheckId = intent.getStringExtra(EXTRA_SPOT_CHECK_ID) ?: ""
                 startAlarm()
             }
             ACTION_STOP -> {
@@ -207,6 +218,7 @@ class AlarmService : Service() {
         ringingReminderId = currentReminderId
         ringingCanSnooze = currentCanSnooze
         ringingPeriodIndex = currentPeriodIndex
+        ringingSpotCheckId = currentSpotCheckId
         DiagnosticsStore.recordAlarmServiceStart()
         DiagnosticsStore.recordAlarmStartTime()
         println("[AlarmService] SDK=${Build.VERSION.SDK_INT}")
@@ -253,7 +265,8 @@ class AlarmService : Service() {
                         currentMessage,
                         currentReminderId,
                         currentCanSnooze,
-                        currentPeriodIndex
+                        currentPeriodIndex,
+                        currentSpotCheckId
                     )
                 }
                     .onFailure { e ->
@@ -287,21 +300,27 @@ class AlarmService : Service() {
         timeoutRunnable = null
         if (recordDismiss && isAlarmRunning) {
             val periodIndex = currentPeriodIndex
+            val spotId = currentSpotCheckId
             val periodKey = periodIndex.takeIf { it >= 0 }?.let(ReminderStateRepository::periodKey)
             val appContext = applicationContext
             // 服务销毁不能取消关闭记录和补提醒调度。任务结束后作用域自行释放。
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching {
-                    ReminderStateRepository.markPeriodDismissed(appContext, periodKey)
-                    if (ReminderRuntime.isEnabled(appContext) && periodIndex >= 0 &&
-                        !ManualSignManager(appContext).isPeriodCompleted(periodIndex)) {
-                        ExactAlarmScheduler.scheduleNextFollowUpAlarm(appContext, periodIndex)
+                    if (spotId.isNotBlank()) {
+                        com.dakareminder.app.data.SpotCheckManager.rescheduleActiveTaskIfNeeded(appContext)
+                    } else {
+                        ReminderStateRepository.markPeriodDismissed(appContext, periodKey)
+                        if (ReminderRuntime.isEnabled(appContext) && periodIndex >= 0 &&
+                            !ManualSignManager(appContext).isPeriodCompleted(periodIndex)) {
+                            ExactAlarmScheduler.scheduleNextFollowUpAlarm(appContext, periodIndex)
+                        }
                     }
                 }.onFailure {
                     DiagnosticsStore.recordAlarmDecision("停止后恢复提醒失败: ${it.message}")
                 }
             }
         }
+        ringingSpotCheckId = ""
         popupCheckRunnable?.let { handler.removeCallbacks(it) }
         popupCheckRunnable = null
         vibrationRunnable?.let { handler.removeCallbacks(it) }
@@ -371,6 +390,7 @@ class AlarmService : Service() {
             putExtra(EXTRA_REMINDER_ID, currentReminderId)
             putExtra(EXTRA_CAN_SNOOZE, currentCanSnooze)
             putExtra(EXTRA_PERIOD_INDEX, currentPeriodIndex)
+            putExtra(EXTRA_SPOT_CHECK_ID, currentSpotCheckId)
         }
     }
 

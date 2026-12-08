@@ -1,0 +1,142 @@
+package com.dakareminder.app.util
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class SpotCheckSmsParserTest {
+
+    private val zone = ZoneId.of("Asia/Shanghai")
+
+    private fun epochMs(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int = 0): Long =
+        LocalDateTime.of(y, mo, d, h, mi, s).atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun parsesGuangdongRealSmsScreenshotVerbatim_andCrossLineWrappedTimestamp() {
+        val receivedAt = epochMs(2026, 12, 8, 9, 18, 2)
+        val expectedDeadline = epochMs(2026, 12, 8, 10, 18, 2)
+
+        val smsBody = "【广东省社矫平台】信息化核查通知：请你收到此信息后，使用运营商信息化核查APP或微信小程序在1小时(2026-12-08 10:18:02前)内完成人脸签到。"
+        val res1 = SpotCheckSmsParser.parse(
+            sender = "106847962819",
+            rawText = smsBody,
+            config = SpotCheckConfig(),
+            receivedAtMillis = receivedAt,
+            zoneId = zone
+        )
+        assertNotNull(res1)
+        assertEquals(expectedDeadline, res1!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.EXACT_DATETIME, res1.deadlineSource)
+        assertTrue(res1.matchedKeywords.contains("信息化核查"))
+        assertTrue(res1.matchedKeywords.contains("人脸签到"))
+        assertTrue(res1.matchedKeywords.contains("社矫"))
+        assertEquals("10:18:02", SpotCheckSmsParser.formatDeadlineHms(res1.deadlineMillis, receivedAt, zone))
+
+        // 模拟通知栏大字体折行导致的日期与时间跨行换行 -> 必须解析出完全相同的时间戳和双通道去重指纹
+        val wrappedNotificationBody =
+            "【广东省社矫平台】信息化核查通知：请你收到此信息后，使用运营商信息化核查APP或微信小程序在1小时(2026-12-08\n10:18:02前)内完成人脸签到。"
+        val res2 = SpotCheckSmsParser.parse(
+            sender = "106847962...",
+            rawText = wrappedNotificationBody,
+            config = SpotCheckConfig(),
+            receivedAtMillis = receivedAt + 500L,
+            zoneId = zone
+        )
+        assertNotNull(res2)
+        assertEquals(expectedDeadline, res2!!.deadlineMillis)
+        assertEquals(res1.fingerprint, res2.fingerprint)
+    }
+
+    @Test
+    fun parsesMonthDay_timeOnlyCrossMidnight_chineseDuration_andFallback() {
+        val cfg = SpotCheckConfig(defaultDurationMinutes = 60)
+
+        // 1. 月日+时分
+        val recv1 = epochMs(2026, 12, 8, 14, 0, 0)
+        val r1 = SpotCheckSmsParser.parse(
+            sender = "10690000",
+            rawText = "【社区矫正】抽查通知：请于12月08日 15:30前完成位置核查。",
+            config = cfg,
+            receivedAtMillis = recv1,
+            zoneId = zone
+        )
+        assertNotNull(r1)
+        assertEquals(epochMs(2026, 12, 8, 15, 30, 0), r1!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.MONTH_DAY_TIME, r1.deadlineSource)
+
+        // 2. 跨午夜仅时分（23:45 收到“请在 00:30 前”）
+        val recvLate = epochMs(2026, 12, 8, 23, 45, 0)
+        val r2 = SpotCheckSmsParser.parse(
+            sender = "10690000",
+            rawText = "【在矫通】随机抽查：请在 00:30 前登录小程序完成人脸签到。",
+            config = cfg,
+            receivedAtMillis = recvLate,
+            zoneId = zone
+        )
+        assertNotNull(r2)
+        assertEquals(epochMs(2026, 12, 9, 0, 30, 0), r2!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.TIME_OF_DAY, r2.deadlineSource)
+
+        // 3. 中文相对时长（半小时内）
+        val r3 = SpotCheckSmsParser.parse(
+            sender = "广东省社矫平台",
+            rawText = "通知：请收到短信后在半小时内完成生物识别签到。",
+            config = cfg,
+            receivedAtMillis = recv1,
+            zoneId = zone
+        )
+        assertNotNull(r3)
+        assertEquals(recv1 + 30 * 60_000L, r3!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.RELATIVE_DURATION, r3.deadlineSource)
+
+        // 4. 无时间描述时回退到默认 60 分钟
+        val r4 = SpotCheckSmsParser.parse(
+            sender = "1068000",
+            rawText = "【社区矫正】请立即打开小程序完成一次信息化核查。",
+            config = cfg,
+            receivedAtMillis = recv1,
+            zoneId = zone
+        )
+        assertNotNull(r4)
+        assertEquals(recv1 + 60 * 60_000L, r4!!.deadlineMillis)
+        assertEquals(SpotCheckSmsParser.DeadlineSource.FALLBACK_DEFAULT, r4.deadlineSource)
+    }
+
+    @Test
+    fun rejectsOrdinaryOtpExpressBankSms_andRespectsCustomKeywordsAndSwitch() {
+        val now = epochMs(2026, 12, 8, 10, 0, 0)
+
+        // 银行、快递、验证码、运营商流量提醒绝不误触
+        assertNull(SpotCheckSmsParser.parse("95555", "【招商银行】您的验证码为 382910，请在5分钟内输入。", SpotCheckConfig(), now, zone))
+        assertNull(SpotCheckSmsParser.parse("10681111", "【菜鸟驿站】您的包裹已到站，请于21:00前凭取件码领取。", SpotCheckConfig(), now, zone))
+        assertNull(SpotCheckSmsParser.parse("10086", "【中国移动】您本月流量已使用80%，点击链接查看详情。", SpotCheckConfig(), now, zone))
+
+        // 总开关关闭时不触发
+        val disabledCfg = SpotCheckConfig(enabled = false)
+        assertNull(
+            SpotCheckSmsParser.parse(
+                "10684796",
+                SpotCheckSmsParser.buildSimulatedSmsBody(now, 60, zone),
+                disabledCfg,
+                now,
+                zone
+            )
+        )
+
+        // 用户自定义地方关键词触发
+        val customCfg = SpotCheckConfig(keywords = listOf("电子督查报到"))
+        val customRes = SpotCheckSmsParser.parse(
+            "10698888",
+            "请于45分钟内完成电子督查报到。",
+            customCfg,
+            now,
+            zone
+        )
+        assertNotNull(customRes)
+        assertEquals(now + 45 * 60_000L, customRes!!.deadlineMillis)
+    }
+}

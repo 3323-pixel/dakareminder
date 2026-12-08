@@ -32,6 +32,7 @@ class OverlayAlertService : Service() {
     private var overlayReminderId: String = ""
     private var overlayCanSnooze: Boolean = false
     private var overlayPeriodIndex: Int = -1
+    private var overlaySpotCheckId: String = ""
 
     companion object {
         private const val CHANNEL_ID = "overlay_alert_channel"
@@ -45,7 +46,8 @@ class OverlayAlertService : Service() {
             message: String = "请及时完成今日打卡",
             reminderId: String = "",
             canSnooze: Boolean = false,
-            periodIndex: Int = -1
+            periodIndex: Int = -1,
+            spotCheckId: String = ""
         ) {
             if (!ReminderRuntime.isEnabled(context)) return
             val intent = Intent(context, OverlayAlertService::class.java).apply {
@@ -55,6 +57,7 @@ class OverlayAlertService : Service() {
                 putExtra(AlarmService.EXTRA_REMINDER_ID, reminderId)
                 putExtra(AlarmService.EXTRA_CAN_SNOOZE, canSnooze)
                 putExtra(AlarmService.EXTRA_PERIOD_INDEX, periodIndex)
+                putExtra(AlarmService.EXTRA_SPOT_CHECK_ID, spotCheckId)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -91,6 +94,7 @@ class OverlayAlertService : Service() {
                 overlayReminderId = started.getStringExtra(AlarmService.EXTRA_REMINDER_ID) ?: ""
                 overlayCanSnooze = started.getBooleanExtra(AlarmService.EXTRA_CAN_SNOOZE, false)
                 overlayPeriodIndex = started.getIntExtra(AlarmService.EXTRA_PERIOD_INDEX, -1)
+                overlaySpotCheckId = started.getStringExtra(AlarmService.EXTRA_SPOT_CHECK_ID) ?: ""
                 startForegroundCompat(createNotification())
                 showOverlay()
             }
@@ -178,6 +182,7 @@ class OverlayAlertService : Service() {
                 putExtra(AlarmService.EXTRA_REMINDER_ID, overlayReminderId)
                 putExtra(AlarmService.EXTRA_CAN_SNOOZE, overlayCanSnooze)
                 putExtra(AlarmService.EXTRA_PERIOD_INDEX, overlayPeriodIndex)
+                putExtra(AlarmService.EXTRA_SPOT_CHECK_ID, overlaySpotCheckId)
             }
             startActivity(intent)
         } catch (e: Exception) {

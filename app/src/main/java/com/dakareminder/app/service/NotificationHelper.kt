@@ -76,7 +76,8 @@ class NotificationHelper(private val context: Context) {
         message: String,
         reminderId: String = "",
         canSnooze: Boolean = false,
-        periodIndex: Int = -1
+        periodIndex: Int = -1,
+        spotCheckId: String = ""
     ) {
         val intent = Intent(context, AlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -89,6 +90,7 @@ class NotificationHelper(private val context: Context) {
             putExtra(AlarmService.EXTRA_REMINDER_ID, reminderId)
             putExtra(AlarmService.EXTRA_CAN_SNOOZE, canSnooze)
             putExtra(AlarmService.EXTRA_PERIOD_INDEX, periodIndex)
+            putExtra(AlarmService.EXTRA_SPOT_CHECK_ID, spotCheckId)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

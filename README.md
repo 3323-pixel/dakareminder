@@ -21,9 +21,9 @@
 
 ## 立即下载与源码获取
 
-### Android 版（v1.15 · 仅 6.0 MB · 正式签名）
-- **官网 HTTPS 高速直链**：[https://remind.332310086.xyz/downloads/daka-v1.15-release.apk](https://remind.332310086.xyz/downloads/daka-v1.15-release.apk)
-- **Gitee 国内镜像直链**：[docs/downloads/daka-v1.15-release.apk](docs/downloads/daka-v1.15-release.apk)
+### Android 版（v1.16 · 仅 6.1 MB · 正式签名）
+- **官网 HTTPS 高速直链**：[https://remind.332310086.xyz/downloads/daka-v1.16-release.apk](https://remind.332310086.xyz/downloads/daka-v1.16-release.apk)
+- **Gitee 国内镜像直链**：[docs/downloads/daka-v1.16-release.apk](docs/downloads/daka-v1.16-release.apk)
 - **支持系统**：Android 10+（内置在线更新，自动校验 SHA-256 与发布签名，后续升级无需重新找安装包）
 - **本地自行构建**：`./gradlew assembleRelease`
 
@@ -37,7 +37,8 @@
 
 | 能力 | 说明 |
 | :--- | :--- |
-| **多地区打卡规则兼容** | 支持「固定时段」（最多 5 个时段）、「早中晚 + 间隔（如中间间隔 4 小时以上，冷却防误早打 + 时间校准）」与「全天按次」三种模式 |
+| **多地区打卡规则兼容** | 支持「固定时段」（最多 5 个时段）、「早中晚 + 间隔（如中间间隔 4 小时以上，冷却防误早打 + 倒推最晚极限时间 + 时间校准）」与「全天按次」三种模式 |
+| **突击核查短信强提醒** | Android 双通道监听 1068「信息化核查 / 人脸签到」随机抽查短信，手机静音下自动破除静音全屏响铃，自动提取括号内截止时间并在未确认前每 10/5 分钟持续追呼 |
 | **防手滑 10 以内算术验证** | 打卡确认与「启用提醒」总开关均需通过总和 ≤ 10 的算术题，心算轻松，彻底杜绝半梦半醒误关总开关或误滑闹钟 |
 | **最低 1 分钟高频重提醒** | 只要未回本应用确认，按设定间隔（默认 15 分钟，Android 支持最低 **1 分钟** 高频精确闹钟）持续提醒 |
 | **全国各省平台通用适配** | Android 支持全机已装 App 选择 + 自定义 HTTPS 网页 +「仅提醒不跳转」；iOS 支持常用 App + 苹果「快捷指令」桥接任意地方独立 App + 网页 +「仅提醒不跳转」 |

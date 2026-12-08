@@ -53,6 +53,7 @@ class DakaWorker(
      * 检查本地打卡记录，未完成则提醒
      */
     private suspend fun checkLocalRecords(): Result {
+        com.dakareminder.app.data.SpotCheckManager.checkActiveTaskInBackground(context)
         val manualSignManager = ManualSignManager(context)
         val records = manualSignManager.getTodayRecords()
         val currentTime = java.time.LocalTime.now()

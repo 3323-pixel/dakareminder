@@ -40,6 +40,7 @@ import com.dakareminder.app.update.UpdateUiState
 import com.dakareminder.app.util.AppConstants
 import com.dakareminder.app.util.CheckInRuleConfig
 import com.dakareminder.app.util.ReminderCapability
+import com.dakareminder.app.util.SpotCheckConfig
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -79,6 +80,14 @@ fun SettingsScreen(
     onTestGuardian: (String, String) -> Unit = { _, _ -> },
     onChooseAlarmSound: () -> Unit = {},
     onClearAlarmSound: () -> Unit = {},
+    spotCheckConfig: SpotCheckConfig = SpotCheckConfig(),
+    spotCheckNotificationListenerGranted: Boolean = false,
+    spotCheckSmsGranted: Boolean = false,
+    lastSpotCheckSummary: String = "",
+    onSaveSpotCheckConfig: (SpotCheckConfig) -> Unit = {},
+    onRequestSpotCheckNotificationListener: () -> Unit = {},
+    onRequestSpotCheckSmsPermission: () -> Unit = {},
+    onSimulateSpotCheck: () -> Unit = {},
     updateState: UpdateUiState = UpdateUiState(),
     onCheckUpdate: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
@@ -304,6 +313,19 @@ fun SettingsScreen(
             onResetToDefault = onResetPeriods,
             onAddPeriod = onAddPeriod,
             onDeletePeriod = onDeletePeriod
+        )
+
+        // 1.1b 突击核查短信强提醒（双通道监听 1068 核查短信 + 自动抠截止时间追呼）
+        SpotCheckSettingsCard(
+            config = spotCheckConfig,
+            remindersEnabled = remindersEnabled,
+            notificationListenerGranted = spotCheckNotificationListenerGranted,
+            smsPermissionGranted = spotCheckSmsGranted,
+            lastEventSummary = lastSpotCheckSummary,
+            onSaveConfig = onSaveSpotCheckConfig,
+            onRequestNotificationListener = onRequestSpotCheckNotificationListener,
+            onRequestSmsPermission = onRequestSpotCheckSmsPermission,
+            onSimulateSpotCheck = onSimulateSpotCheck
         )
 
         // 1.2 重复提醒频率（最低1分钟、默认15分钟） + 打卡跳转平台（合并紧凑卡）
@@ -856,7 +878,7 @@ private fun AppUpdateCard(
 }
 
 @Composable
-private fun PermissionStatusRow(
+internal fun PermissionStatusRow(
     title: String,
     isReady: Boolean,
     enabled: Boolean,

@@ -45,7 +45,7 @@ class AlarmService : Service() {
     private var currentCanSnooze: Boolean = false
     private var currentPeriodIndex: Int = -1
     private var currentSpotCheckId: String = ""
-    private val popupCheckDelayMs = 1500L
+    private val popupCheckDelayMs = 950L
     private var musicScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var musicLoadJob: Job? = null
 
@@ -123,7 +123,24 @@ class AlarmService : Service() {
                 DiagnosticsStore.recordAlarmDecision(reason)
                 println("[AlarmService] $reason")
 
-                // 后台前台服务被系统拒绝时，至少保留可点进提醒页的通知。
+                // 1. 若为短信限时提醒，立即走拥有 100% 系统 FGS 豁免权的 setAlarmClock 0.45 秒跳板强制拉起响铃服务！
+                if (spotCheckId.isNotBlank()) {
+                    runCatching {
+                        com.dakareminder.app.data.SpotCheckManager.scheduleImmediateAlarmClockTrampoline(context, spotCheckId)
+                    }
+                }
+                // 2. 同时直接挂载进程内悬浮弹窗与高优通知双兜底
+                runCatching {
+                    OverlayAlertService.showInProcessWindow(
+                        context = context,
+                        title = title,
+                        message = message,
+                        reminderId = reminderId,
+                        canSnooze = canSnooze,
+                        periodIndex = periodIndex,
+                        spotCheckId = spotCheckId
+                    )
+                }
                 runCatching {
                     NotificationHelper(context).showForcedAlarmFallback(
                         title = title,
@@ -252,13 +269,13 @@ class AlarmService : Service() {
             if (!isAlarmRunning) {
                 return@Runnable
             }
-            val shown = ForcedAlarmPolicy.activityShownThisSession(
+            val shown = AlarmActivity.isInForeground || ForcedAlarmPolicy.activityShownThisSession(
                 DiagnosticsStore.getSnapshot().alarmActivityTime
             )
             if (ForcedAlarmPolicy.shouldShowOverlayFallback(isAlarmRunning, shown)) {
-                DiagnosticsStore.recordPopupResult("弹窗失败，触发悬浮窗兜底")
+                DiagnosticsStore.recordPopupResult("后台全屏页被系统拦截，触发居中悬浮窗强弹窗兜底")
                 runCatching {
-                    OverlayAlertService.show(
+                    OverlayAlertService.showInProcessWindow(
                         this@AlarmService,
                         currentTitle,
                         currentMessage,
@@ -267,10 +284,9 @@ class AlarmService : Service() {
                         currentPeriodIndex,
                         currentSpotCheckId
                     )
+                }.onFailure { e ->
+                    println("[AlarmService] 悬浮窗兜底启动失败: ${e.message}")
                 }
-                    .onFailure { e ->
-                        println("[AlarmService] 悬浮窗兜底启动失败: ${e.message}")
-                    }
             } else {
                 DiagnosticsStore.recordPopupResult("弹窗成功")
             }

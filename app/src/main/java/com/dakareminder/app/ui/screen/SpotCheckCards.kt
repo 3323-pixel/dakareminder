@@ -487,6 +487,14 @@ fun SpotCheckSettingsCard(
                 )
 
                 // 全品牌通用防拦截检查清单（vivo / OPPO / 华为荣耀 / 小米 / 三星通用）
+                OutlinedButton(
+                    onClick = { SpotCheckManager.openBackgroundPopupAndAutostartSettings(context) },
+                    enabled = remindersEnabled,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("开启「自启动 + 后台弹出界面」（防后台被杀不弹窗必开） →", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
@@ -504,7 +512,7 @@ fun SpotCheckSettingsCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "💡 全机型通用设置排查（受限设置 / 空白通行证 / 双卡自测说明）",
+                                text = "💡 为什么有时后台不自动弹窗、打开 App 才弹？（必看 3 项设置）",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -518,9 +526,9 @@ fun SpotCheckSettingsCard(
                         }
                         if (showUniversalGuide) {
                             Text(
-                                text = "1. 安卓 13+「受限设置」解锁：若开启「通知使用权」或「短信」时开关呈灰色，请点下方打开「应用系统详情页」→ 右上角「⋮」（或滑到底部）→ 选择「允许受限设置」，返回即可正常开启。\n" +
-                                    "2. 短信权限勿选「空白通行证」：在应用权限页请将「短信」设为「允许 / 始终允许」（若设为空白通行证或仅使用中允许，系统会返回空列表；部分系统还细分为通知类/验证码短信开关，建议一并允许）。\n" +
-                                    "3. 本机双卡互发自测提示：若停留在系统「信息」聊天窗口内自己给自己发，系统默认不弹状态栏通知（由通道 2&3 读取收件箱触发）；若发出后切回桌面或锁屏，通道 1 也会同步捕获通知。",
+                                text = "1. 开启「自启动」与「后台弹出界面 / 锁屏显示」：国产系统（如 vivo / OPPO / 小米 / 荣耀）默认在隔天深度休眠时强杀无自启动应用，并拦截后台弹全屏页。请点上方按钮（或进系统设置 → 应用 → 打卡提醒 → 权限）将「自启动」「后台弹出界面」「锁屏显示」「悬浮窗」全部设为允许。\n" +
+                                    "2. 电池设为「允许后台高耗电 / 不限制」+ 多任务卡片加锁🔒：在系统设置 → 电池 → 后台耗电管理中将「打卡提醒」设为允许后台高耗电（不受限制），并在上滑最近任务列表中把本应用卡片下拉加锁。\n" +
+                                    "3. 短信权限设为「允许」（勿选空白通行证）：若遇到安卓 13+ 开关呈灰色提示“受限设置”，先在应用详情页右上角「⋮」点「允许受限设置」。",
                                 fontSize = 11.sp,
                                 lineHeight = 17.sp,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer

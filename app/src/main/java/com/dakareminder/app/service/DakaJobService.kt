@@ -94,8 +94,9 @@ class DakaJobService : JobService() {
         if (!ReminderRuntime.isEnabled(this)) return false
         println("=== [DakaJobService] 任务开始执行 ===")
 
-        // 确保前台服务正在运行
+        // 确保前台服务与短信/通知监听自愈重绑
         ensureKeepAliveServiceRunning()
+        com.dakareminder.app.data.SpotCheckManager.ensureBackgroundWatchersAlive(this)
 
         currentJob = serviceScope.launch {
             try {

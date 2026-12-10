@@ -29,6 +29,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (!ReminderRuntime.isEnabled(context)) return
+        com.dakareminder.app.data.SpotCheckManager.ensureBackgroundWatchersAlive(context)
         val action = intent.action
         if (action != "com.example.daka.EXACT_ALARM" &&
             action != ExactAlarmScheduler.ACTION_GUARDIAN_CHECK &&
@@ -79,6 +80,9 @@ class AlarmReceiver : BroadcastReceiver() {
                     println("[AlarmReceiver] 已全量刷新今日极限预警与明日闹钟: periodIndex=$periodIndex")
                 }
                 checkAndNotify(context, periodIndex, isDeadlineWarning)
+                runCatching {
+                    com.dakareminder.app.data.SpotCheckManager.checkActiveTaskInBackground(context)
+                }
             }
         } catch (e: Exception) {
             val reason = "提醒处理失败：${e.javaClass.simpleName}: ${e.message}"

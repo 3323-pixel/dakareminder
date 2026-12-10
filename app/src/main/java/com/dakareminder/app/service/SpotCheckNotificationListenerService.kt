@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.dakareminder.app.data.SettingsRepository
@@ -57,6 +58,12 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        // 被国产系统内存清理临时解绑时立即请求系统重新绑定
+        ensureReboundIfPermitted(applicationContext)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         processStatusBarNotification(sbn, isRealtimePost = true)
     }
@@ -80,33 +87,40 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         val extracted = extractTitleAndFullBody(notification)
 
         scope.launch {
-            runCatching {
-                val cfg = SettingsRepository(appCtx).getSpotCheckConfigOnce()
-                if (!cfg.enabled) return@launch
-                if (extracted != null) {
-                    // 通用解析：无论是系统默认短信、智能短信卡片/原子通知还是政务小程序通知，只要命中核查关键词即捕获
-                    val combinedText = if (extracted.first.isNotBlank() && !extracted.second.contains(extracted.first)) {
-                        "${extracted.first}\n${extracted.second}"
-                    } else {
-                        extracted.second
+            val pm = if (isRealtimePost) appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager else null
+            val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dakareminder:nls_wl")?.apply {
+                setReferenceCounted(false)
+                runCatching { acquire(10_000L) }
+            }
+            try {
+                runCatching {
+                    val cfg = SettingsRepository(appCtx).getSpotCheckConfigOnce()
+                    if (!cfg.enabled) return@runCatching
+                    if (extracted != null) {
+                        val combinedText = if (extracted.first.isNotBlank() && !extracted.second.contains(extracted.first)) {
+                            "${extracted.first}\n${extracted.second}"
+                        } else {
+                            extracted.second
+                        }
+                        SpotCheckManager.ingestCandidateMessage(
+                            context = appCtx,
+                            sender = extracted.first,
+                            rawBody = combinedText,
+                            sourceChannel = "通知栏监听",
+                            isSimulatedTest = false,
+                            nowMillis = nowMillis,
+                            isFreshArrival = isRealtimePost
+                        )
                     }
-                    SpotCheckManager.ingestCandidateMessage(
-                        context = appCtx,
-                        sender = extracted.first,
-                        rawBody = combinedText,
-                        sourceChannel = "通知栏监听",
-                        isSimulatedTest = false,
-                        nowMillis = nowMillis,
-                        isFreshArrival = isRealtimePost
-                    )
+                    if (SpotCheckManager.isReadSmsGranted(appCtx)) {
+                        delay(600L)
+                        SpotCheckManager.scanRecentInboxSms(appCtx, "通知联动收件箱")
+                    }
+                }.onFailure { e ->
+                    println("[SpotCheckNotificationListener] 解析异常: ${e.message}")
                 }
-                // 任意外部通知到达时，若已授权读取短信，顺带联动扫描一次标准 Telephony.Sms 收件箱（覆盖通知被折叠/隐藏详情场景）
-                if (SpotCheckManager.isReadSmsGranted(appCtx)) {
-                    delay(600L)
-                    SpotCheckManager.scanRecentInboxSms(appCtx, "通知联动收件箱")
-                }
-            }.onFailure { e ->
-                println("[SpotCheckNotificationListener] 解析异常: ${e.message}")
+            } finally {
+                runCatching { if (wl?.isHeld == true) wl.release() }
             }
         }
     }

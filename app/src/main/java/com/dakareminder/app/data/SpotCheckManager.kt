@@ -19,6 +19,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.dakareminder.app.api.ServerChanApi
 import com.dakareminder.app.receiver.SpotCheckAlarmReceiver
 import com.dakareminder.app.service.AlarmService
+import com.dakareminder.app.service.KeepAliveService
+import com.dakareminder.app.service.OverlayAlertService
+import com.dakareminder.app.service.SmsInboxObserver
 import com.dakareminder.app.service.SpotCheckNotificationListenerService
 import com.dakareminder.app.ui.AlarmActivity
 import com.dakareminder.app.util.AlarmWakeup
@@ -85,6 +88,7 @@ object SpotCheckManager {
     private const val REQ_SPRINT_5M = 8103
     private const val REQ_SPRINT_2M = 8104
     private const val REQ_GUARDIAN_15M = 8105
+    private const val REQ_IMMEDIATE_TRAMPOLINE = 8106
 
     private val SPRINT_STAGES = listOf(
         30 to REQ_SPRINT_30M,
@@ -171,6 +175,82 @@ object SpotCheckManager {
             Uri.parse("package:${context.packageName}")
         ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    /**
+     * 全唤醒点统一自愈入口：每当日常闹钟、系统任务或广播唤醒进程时，自动重绑通知监听、注册收件箱观察并恢复前台守护服务
+     */
+    fun ensureBackgroundWatchersAlive(context: Context) {
+        val appContext = context.applicationContext
+        if (!ReminderRuntime.isEnabled(appContext)) return
+        runCatching { SpotCheckNotificationListenerService.ensureReboundIfPermitted(appContext) }
+        runCatching { SmsInboxObserver.ensureRegistered(appContext) }
+        if (ReminderRuntime.isBackgroundEnhancementEnabled(appContext)) {
+            runCatching {
+                val keepAlive = Intent(appContext, KeepAliveService::class.java).apply {
+                    action = KeepAliveService.ACTION_START
+                }
+                appContext.startForegroundService(keepAlive)
+            }
+        }
+    }
+
+    /**
+     * 当后台非豁免上下文（如 ContentObserver / 后台回调）直接调用 startForegroundService 被 Android 14/15 拒绝时，
+     * 立即通过拥有 100% 系统豁免权的 AlarmManager.setAlarmClock 在 450ms 后拉起 SpotCheckAlarmReceiver 强制响铃弹窗！
+     */
+    fun scheduleImmediateAlarmClockTrampoline(context: Context, taskId: String) {
+        if (taskId.isBlank()) return
+        scheduleBroadcastAlarm(
+            context = context.applicationContext,
+            requestCode = REQ_IMMEDIATE_TRAMPOLINE,
+            triggerAtMillis = System.currentTimeMillis() + 450L,
+            taskId = taskId,
+            kind = SpotCheckAlarmReceiver.KIND_TRAMPOLINE
+        )
+    }
+
+    /**
+     * 跳转系统电池/自启动/后台弹出权限管理页（按通用厂商管理页尝试，不可达时自动回退标准应用详情页）
+     */
+    fun openBackgroundPopupAndAutostartSettings(context: Context) {
+        val pkg = context.packageName
+        val candidates = listOf(
+            // vivo / iQOO i管家应用权限管理
+            Intent().apply {
+                component = ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.SoftPermissionDetailActivity")
+                putExtra("packagename", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent().apply {
+                component = ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // OPPO / ColorOS / Realme
+            Intent().apply {
+                component = ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 小米澎湃 / MIUI
+            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                putExtra("extra_pkgname", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 荣耀 / 华为
+            Intent().apply {
+                component = ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent().apply {
+                component = ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 全品牌标准兜底：系统应用详情页
+            createAppDetailsSettingsIntent(context)
+        )
+        for (intent in candidates) {
+            if (runCatching { context.startActivity(intent) }.isSuccess) return
         }
     }
 
@@ -350,6 +430,7 @@ object SpotCheckManager {
         saveActiveTaskAndHistory(appContext, completedTask, "$timeTag 已确认完成限时打卡")
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
+        OverlayAlertService.hideInProcessWindow(appContext)
         if (AlarmService.isRingingForSpotCheck(current.id)) {
             AlarmService.stopAlarm(appContext, recordDismiss = false)
             AlarmActivity.finishIfShowing(appContext)
@@ -375,6 +456,7 @@ object SpotCheckManager {
         saveActiveTaskAndHistory(appContext, dismissedTask, note)
         cancelAllSpotCheckAlarms(appContext)
         SignPlatformLaunchTracker.clearSpotCheck()
+        OverlayAlertService.hideInProcessWindow(appContext)
         if (AlarmService.isRingingForSpotCheck(current.id)) {
             AlarmService.stopAlarm(appContext, recordDismiss = false)
             AlarmActivity.finishIfShowing(appContext)
@@ -421,8 +503,11 @@ object SpotCheckManager {
         }
 
         val refreshed = getActiveTaskOnce(appContext) ?: return@withLock
-        // 40 秒防抖：避免多通道巡检与精确闹钟在同一分钟内重叠双响
-        if (refreshed.lastRemindedAtMillis > 0L && (nowMillis - refreshed.lastRemindedAtMillis) < 40_000L) {
+        // 40 秒防抖（TRAMPOLINE 为后台 FGS 豁免跳板补拉，不走 40 秒跳过，确保首次立刻响铃）
+        if (alarmKind != SpotCheckAlarmReceiver.KIND_TRAMPOLINE &&
+            refreshed.lastRemindedAtMillis > 0L &&
+            (nowMillis - refreshed.lastRemindedAtMillis) < 40_000L
+        ) {
             scheduleAlarmsForTask(appContext, refreshed, cfg, nowMillis)
             return@withLock
         }
@@ -606,7 +691,8 @@ object SpotCheckManager {
             REQ_SPRINT_15M,
             REQ_SPRINT_5M,
             REQ_SPRINT_2M,
-            REQ_GUARDIAN_15M
+            REQ_GUARDIAN_15M,
+            REQ_IMMEDIATE_TRAMPOLINE
         )
         for (code in allCodes) {
             val pi = PendingIntent.getBroadcast(

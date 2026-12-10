@@ -32,8 +32,9 @@ class DakaWorker(
 
     override suspend fun doWork(): Result {
         if (!ReminderRuntime.isEnabled(applicationContext)) return Result.success()
-        // 确保前台服务正在运行
+        // 确保前台服务与短信/通知监听自愈重绑
         ensureKeepAliveServiceRunning()
+        com.dakareminder.app.data.SpotCheckManager.ensureBackgroundWatchersAlive(applicationContext)
 
         try {
             DiagnosticsStore.init(context)

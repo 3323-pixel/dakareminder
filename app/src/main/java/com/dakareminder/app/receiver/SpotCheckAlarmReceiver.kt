@@ -59,5 +59,6 @@ class SpotCheckAlarmReceiver : BroadcastReceiver() {
         const val KIND_CHASE = "CHASE"
         const val KIND_SPRINT = "SPRINT"
         const val KIND_GUARDIAN = "GUARDIAN"
+        const val KIND_TRAMPOLINE = "TRAMPOLINE"
     }
 }

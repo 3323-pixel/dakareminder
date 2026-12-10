@@ -84,10 +84,11 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         val appCtx = applicationContext
         if (!ReminderRuntime.isEnabled(appCtx)) return
 
-        val extracted = extractTitleAndFullBody(notification)
+        val extracted = extractTitleAndFullBody(notification, nowMillis)
+        val isSmsPkg = SpotCheckManager.isKnownSmsPackage(appCtx, pkg)
 
         scope.launch {
-            val pm = if (isRealtimePost) appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager else null
+            val pm = if (isRealtimePost && isSmsPkg) appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager else null
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dakareminder:nls_wl")?.apply {
                 setReferenceCounted(false)
                 runCatching { acquire(10_000L) }
@@ -96,6 +97,10 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                 runCatching {
                     val cfg = SettingsRepository(appCtx).getSpotCheckConfigOnce()
                     if (!cfg.enabled) return@runCatching
+                    // 默认严格仅监听系统短信/信息组件，杜绝微信聊天、银行生物识别、新闻推送等非短信通知误报！
+                    if (!SpotCheckManager.isAllowedNotificationPackage(appCtx, pkg, cfg.allowNonSmsApps)) {
+                        return@runCatching
+                    }
                     if (extracted != null) {
                         val combinedText = if (extracted.first.isNotBlank() && !extracted.second.contains(extracted.first)) {
                             "${extracted.first}\n${extracted.second}"
@@ -108,11 +113,11 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
                             rawBody = combinedText,
                             sourceChannel = "通知栏监听",
                             isSimulatedTest = false,
-                            nowMillis = nowMillis,
-                            isFreshArrival = isRealtimePost
+                            nowMillis = nowMillis
                         )
                     }
-                    if (SpotCheckManager.isReadSmsGranted(appCtx)) {
+                    // 仅当系统短信包发出新通知时，联动扫描一次标准 Telephony.Sms 收件箱
+                    if (isSmsPkg && SpotCheckManager.isReadSmsGranted(appCtx)) {
                         delay(600L)
                         SpotCheckManager.scanRecentInboxSms(appCtx, "通知联动收件箱")
                     }
@@ -125,58 +130,45 @@ class SpotCheckNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    private fun extractTitleAndFullBody(notification: Notification): Pair<String, String>? {
+    private fun extractTitleAndFullBody(notification: Notification, nowMillis: Long): Pair<String, String>? {
         val extras = notification.extras ?: return null
         val title = (
             extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
                 ?: extras.getCharSequence(Notification.EXTRA_TITLE)
             )?.toString()?.trim().orEmpty()
 
-        // 收集所有可能承载完整长短信与折叠列表的字段（BIG_TEXT / MessagingStyle / InboxStyle TEXT_LINES / TEXT / ticker）
-        val segments = linkedSetOf<String>()
-        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
+        // 严禁拼接历史未读消息列表（EXTRA_HISTORIC_MESSAGES / 全量 EXTRA_TEXT_LINES），
+        // 仅提取当前最新一条通知正文，彻底杜绝新来普通短信把上午未划掉的旧核查通知重新带出导致误报！
+        val latestMessagingText = extractLatestSingleMessagingText(extras, nowMillis)
+        if (latestMessagingText == SKIP_STALE_MESSAGE_TOKEN) return null
 
-        extractAllMessagingStyleTexts(extras)?.takeIf { it.isNotEmpty() }?.let { segments += it }
+        val primaryBody = listOfNotNull(
+            latestMessagingText?.takeIf { it.isNotEmpty() },
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() },
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() },
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.lastOrNull()?.toString()?.trim()?.takeIf { it.isNotEmpty() },
+            notification.tickerText?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        ).maxByOrNull { it.length } ?: return null
 
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
-            ?.takeIf { it.isNotEmpty() }
-            ?.joinToString("\n")
-            ?.let { segments += it }
-
-        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
-
-        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
-
-        extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
-
-        notification.tickerText?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }?.let { segments += it }
-
-        if (segments.isEmpty()) return null
-        return title to segments.joinToString("\n")
+        return title to primaryBody
     }
 
     @Suppress("DEPRECATION")
-    private fun extractAllMessagingStyleTexts(extras: Bundle): String? {
-        val texts = mutableListOf<String>()
-        for (key in listOf(Notification.EXTRA_MESSAGES, Notification.EXTRA_HISTORIC_MESSAGES)) {
-            val rawArr: Array<Parcelable> = extras.getParcelableArray(key) ?: continue
-            for (item in rawArr) {
-                val b = item as? Bundle ?: continue
-                val sender = b.getCharSequence("sender")?.toString()?.trim().orEmpty()
-                val txt = b.getCharSequence("text")?.toString()?.trim().orEmpty()
-                if (txt.isNotEmpty()) {
-                    texts += if (sender.isNotEmpty()) "$sender: $txt" else txt
-                }
-            }
+    private fun extractLatestSingleMessagingText(extras: Bundle, nowMillis: Long): String? {
+        val rawArr: Array<Parcelable> = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
+        val lastBundle = rawArr.lastOrNull() as? Bundle ?: return null
+        val msgTime = lastBundle.getLong("time", 0L)
+        if (msgTime > 0L && (nowMillis - msgTime) > 10 * 60_000L) {
+            return SKIP_STALE_MESSAGE_TOKEN
         }
-        return texts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+        val sender = lastBundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+        val txt = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+        if (txt.isEmpty()) return null
+        return if (sender.isNotEmpty()) "$sender: $txt" else txt
     }
+
+    private val SKIP_STALE_MESSAGE_TOKEN = "__SKIP_STALE_MSG__"
 
     override fun onDestroy() {
         scope.cancel()

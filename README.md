@@ -21,9 +21,9 @@
 
 ## 立即下载与源码获取
 
-### Android 版（v1.23 · 仅 6.1 MB · 正式签名）
-- **官网 HTTPS 高速直链**：[https://remind.332310086.xyz/downloads/daka-v1.23-release.apk](https://remind.332310086.xyz/downloads/daka-v1.23-release.apk)
-- **Gitee 国内镜像直链**：[docs/downloads/daka-v1.23-release.apk](docs/downloads/daka-v1.23-release.apk)
+### Android 版（v1.24 · 仅 6.1 MB · 正式签名）
+- **官网 HTTPS 高速直链**：[https://remind.332310086.xyz/downloads/daka-v1.24-release.apk](https://remind.332310086.xyz/downloads/daka-v1.24-release.apk)
+- **Gitee 国内镜像直链**：[docs/downloads/daka-v1.24-release.apk](docs/downloads/daka-v1.24-release.apk)
 - **支持系统**：Android 10+（内置在线更新，自动校验 SHA-256 与发布签名，后续升级无需重新找安装包）
 - **本地自行构建**：`./gradlew assembleRelease`
 

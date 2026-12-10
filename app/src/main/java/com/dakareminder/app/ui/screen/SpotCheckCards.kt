@@ -703,9 +703,9 @@ fun SpotCheckSettingsCard(
                             modifier = Modifier.weight(1f)
                         ) {
                             Checkbox(
-                                checked = config.monitorOtherAppNotifications,
+                                checked = config.allowNonSmsApps,
                                 onCheckedChange = { checked ->
-                                    onSaveConfig(config.copy(monitorOtherAppNotifications = checked))
+                                    onSaveConfig(config.copy(allowNonSmsApps = checked))
                                 }
                             )
                             Text(

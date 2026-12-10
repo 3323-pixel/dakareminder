@@ -176,19 +176,21 @@ class SpotCheckSmsParserTest {
     }
 
     @Test
-    fun freshArrivalWithCopiedPastTimestamp_fallsBackToRelativeOneHourDeadline() {
-        val nightNow = epochMs(2026, 12, 8, 21, 35, 0)
-        val copiedNoonSms = "【广东省社矫平台】信息化核查通知：请你收到此信息后，使用运营商信息化核查APP或微信小程序在1小时(2026-12-08 12:32:04前)内完成人脸签到。"
+    fun expiredExplicitTimestamp_andBiometricOrReceiptNotices_neverFalseAlarm() {
+        val afterDeadlineNow = epochMs(2026, 12, 10, 11, 30, 0)
+        val morningSms = "【广东省社矫平台】信息化核查通知：请你收到此信息后，使用运营商信息化核查APP或微信小程序在1小时(2026-12-10 11:26:46前)内完成人脸签到。"
 
-        // 1. 历史回放模式 (isFreshArrival = false) -> 保持原 12:32:04 过期时间以便被防重放拦截，避免重启误响
-        val historical = SpotCheckSmsParser.parse("13800138000", copiedNoonSms, SpotCheckConfig(), nightNow, zone, isFreshArrival = false)
-        assertNotNull(historical)
-        assertEquals(epochMs(2026, 12, 8, 12, 32, 4), historical!!.deadlineMillis)
+        // 1. 11:26:46 截止的短信在 11:30 绝不能被篡改为 +1小时复活，必须保持原截止时间 11:26:46 以便被过期防重放精准拦截！
+        val parsed = SpotCheckSmsParser.parse("1068479627888302", morningSms, SpotCheckConfig(), afterDeadlineNow, zone)
+        assertNotNull(parsed)
+        assertEquals(epochMs(2026, 12, 10, 11, 26, 46), parsed!!.deadlineMillis)
+        assertTrue(parsed.deadlineMillis < afterDeadlineNow - 2 * 60_000L)
 
-        // 2. 实时新收到模式 (isFreshArrival = true) -> 自动识别括号内 12:32:04 已过期，回退按“1小时内”从 21:35 起算至 22:35！
-        val fresh = SpotCheckSmsParser.parse("13800138000", copiedNoonSms, SpotCheckConfig(), nightNow, zone, isFreshArrival = true)
-        assertNotNull(fresh)
-        assertEquals(nightNow + 60 * 60_000L, fresh!!.deadlineMillis)
-        assertEquals(SpotCheckSmsParser.DeadlineSource.RELATIVE_DURATION, fresh.deadlineSource)
+        // 2. 银行/支付宝“生物识别”开通通知绝不误报
+        assertNull(SpotCheckSmsParser.parse("95588", "【工商银行】您已成功开通生物识别快捷登录功能。", SpotCheckConfig(), afterDeadlineNow, zone))
+
+        // 3. 签到完成回执或纯普法宣传短信绝不误报
+        assertNull(SpotCheckSmsParser.parse("10684796", "【广东省社矫平台】温馨提示：您已完成本次人脸签到。", SpotCheckConfig(), afterDeadlineNow, zone))
+        assertNull(SpotCheckSmsParser.parse("10684796", "【广东省社矫平台】节假日遵纪守法温馨提示。", SpotCheckConfig(), afterDeadlineNow, zone))
     }
 }

@@ -319,7 +319,6 @@ object SpotCheckManager {
         sourceChannel: String,
         isSimulatedTest: Boolean = false,
         nowMillis: Long = System.currentTimeMillis(),
-        isFreshArrival: Boolean = false,
         inboxSmsId: Long? = null
     ): SpotCheckTask? = ingestMutex.withLock {
         val appContext = context.applicationContext
@@ -341,11 +340,10 @@ object SpotCheckManager {
             sender = sender,
             rawText = rawBody,
             config = effectiveCfg,
-            receivedAtMillis = nowMillis,
-            isFreshArrival = isFreshArrival
+            receivedAtMillis = nowMillis
         ) ?: return@withLock null
 
-        // 过滤通知栏重连回放的已过期历史短信（截止时间已过去超过 2 分钟）
+        // 严禁回放任何已过期短信（截止时间已过去超过 2 分钟一律丢弃，杜绝历史通知刷新复活误报！）
         if (!isSimulatedTest && parsed.deadlineMillis < nowMillis - 2 * 60_000L) {
             if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
             return@withLock null
@@ -354,16 +352,15 @@ object SpotCheckManager {
         val currentActive = getActiveTaskOnce(appContext)
 
         if (!isSimulatedTest) {
-            // 1. 内存 90 秒多通道并发去重（同一条新短信同时命中通知栏+广播+收件箱时只建 1 单）
+            // 1. 内存 90 秒多通道并发去重
             pruneRecentFingerprints(nowMillis)
             val prevSeenAt = recentFingerprints[parsed.fingerprint]
             if (prevSeenAt != null && (nowMillis - prevSeenAt) <= DEDUP_WINDOW_MS) {
                 if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
-                println("[SpotCheckManager] 多通道 90s 指纹去重命中，跳过重复触发: ${parsed.fingerprint}")
                 return@withLock currentActive
             }
 
-            // 2. 与当前仍未确认且未超时的活跃待办比对去重（若当前卡片已超时，收到新短信允许直接覆盖刷新！）
+            // 2. 与当前仍未确认且未超时的活跃待办比对去重
             if (currentActive != null && !currentActive.isSimulatedTest && currentActive.deadlineMillis > nowMillis) {
                 val sameDeadline = abs(currentActive.deadlineMillis - parsed.deadlineMillis) <= 90_000L
                 val sameTextRecent = (
@@ -373,27 +370,24 @@ object SpotCheckManager {
                 if (currentActive.fingerprint == parsed.fingerprint || sameDeadline || sameTextRecent) {
                     recentFingerprints[parsed.fingerprint] = nowMillis
                     if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
-                    println("[SpotCheckManager] 当前已有相同未超时期限任务在倒计时中，跳过重复建单")
                     return@withLock currentActive
                 }
             }
 
-            // 3. 仅对非实时历史回放（!isFreshArrival）检查近 6 小时已完成历史，防止重启回放旧通知；
-            //    对于刚刚新收到的实时短信（isFreshArrival == true 或全新 inboxSmsId），即使正文与几分钟前测试过的完全一致也正常触发！
-            if (!isFreshArrival && inboxSmsId == null) {
-                val historyRaw = appContext.spotCheckDataStore.data.first()[HISTORY_LIST_KEY]
-                val historyList = runCatching {
-                    json.decodeFromString<List<SpotCheckTask>>(historyRaw ?: "[]")
-                }.getOrDefault(emptyList())
-                val alreadyHandledInHistory = historyList.any { hist ->
-                    !hist.isSimulatedTest &&
-                        (nowMillis - hist.receivedAtMillis) <= 6 * 3600_000L &&
-                        (hist.fingerprint == parsed.fingerprint || abs(hist.deadlineMillis - parsed.deadlineMillis) <= 90_000L)
-                }
-                if (alreadyHandledInHistory) {
-                    recentFingerprints[parsed.fingerprint] = nowMillis
-                    return@withLock currentActive
-                }
+            // 3. 与近 12 小时已完成/已关闭历史记录比对去重：同一截止时刻（±90s）或同一指纹已完成过绝不二次复活！
+            val historyRaw = appContext.spotCheckDataStore.data.first()[HISTORY_LIST_KEY]
+            val historyList = runCatching {
+                json.decodeFromString<List<SpotCheckTask>>(historyRaw ?: "[]")
+            }.getOrDefault(emptyList())
+            val alreadyHandledInHistory = historyList.any { hist ->
+                !hist.isSimulatedTest &&
+                    (nowMillis - hist.receivedAtMillis) <= 12 * 3600_000L &&
+                    (hist.fingerprint == parsed.fingerprint || abs(hist.deadlineMillis - parsed.deadlineMillis) <= 90_000L)
+            }
+            if (alreadyHandledInHistory) {
+                recentFingerprints[parsed.fingerprint] = nowMillis
+                if (inboxSmsId != null) markInboxSmsIdHandled(appContext, inboxSmsId)
+                return@withLock currentActive
             }
 
             recentFingerprints[parsed.fingerprint] = nowMillis
@@ -654,7 +648,6 @@ object SpotCheckManager {
         if (ReminderRuntime.isEnabled(appContext)) {
             val beforeActiveId = getActiveTaskOnce(appContext)?.id
             for (row in candidates) {
-                val isFreshRow = row.dateMillis > 0L && (nowMillis - row.dateMillis) in -120_000L..180_000L
                 val res = ingestCandidateMessage(
                     context = appContext,
                     sender = row.sender,
@@ -662,7 +655,6 @@ object SpotCheckManager {
                     sourceChannel = sourceChannel,
                     isSimulatedTest = false,
                     nowMillis = nowMillis,
-                    isFreshArrival = isFreshRow,
                     inboxSmsId = row.id.takeIf { it > 0L }
                 )
                 if (res != null && res.id != beforeActiveId) {

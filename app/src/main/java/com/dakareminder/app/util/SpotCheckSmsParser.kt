@@ -14,12 +14,12 @@ data class SpotCheckConfig(
     val keywords: List<String> = DEFAULT_KEYWORDS,
     val defaultDurationMinutes: Int = 60,
     val chaseIntervalMinutes: Int = 5,
-    val monitorOtherAppNotifications: Boolean = true
+    val allowNonSmsApps: Boolean = false
 ) {
     fun sanitized(): SpotCheckConfig {
         val cleanedKeywords = keywords
             .map { it.trim() }
-            .filter { it.length >= 2 }
+            .filter { it.length >= 2 && it != "生物识别" }
             .distinct()
             .ifEmpty { DEFAULT_KEYWORDS }
         return copy(
@@ -33,14 +33,32 @@ data class SpotCheckConfig(
         val DEFAULT_KEYWORDS: List<String> = listOf(
             "信息化核查",
             "人脸签到",
-            "社矫",
-            "社区矫正",
+            "人脸核查",
             "位置核查",
             "随机抽查",
             "抽查签到",
-            "生物识别",
+            "生物识别签到",
+            "社矫",
+            "社区矫正",
             "在矫"
         )
+
+        private val ACTION_REQUIRED_WORDS = listOf("核查", "签到", "抽查", "打卡", "越界", "立即返回")
+        private val BROAD_ORG_ONLY_WORDS = setOf("社矫", "社区矫正", "在矫")
+        private val COMPLETION_RECEIPT_WORDS = listOf("已完成", "签到成功", "核查成功", "打卡成功", "通过核查")
+
+        fun hasRequiredActionContext(text: String, matchedKeywords: List<String>): Boolean {
+            // 排除“您已完成签到 / 签到成功”回执通知误报
+            if (COMPLETION_RECEIPT_WORDS.any { text.contains(it) } &&
+                !text.contains("请你") && !text.contains("请于") && !text.contains("请在")
+            ) {
+                return false
+            }
+            // 若仅命中“社矫/社区矫正/在矫”机构词（如节假日普法宣传），必须同时包含核查/签到/抽查等动作要求才触发
+            val hasSpecificActionKeyword = matchedKeywords.any { it !in BROAD_ORG_ONLY_WORDS }
+            if (hasSpecificActionKeyword) return true
+            return ACTION_REQUIRED_WORDS.any { text.contains(it) }
+        }
     }
 }
 
@@ -102,8 +120,7 @@ object SpotCheckSmsParser {
         rawText: String,
         config: SpotCheckConfig = SpotCheckConfig(),
         receivedAtMillis: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
-        isFreshArrival: Boolean = false
+        zoneId: ZoneId = ZoneId.systemDefault()
     ): ParseResult? {
         val cleanCfg = config.sanitized()
         if (!cleanCfg.enabled) return null
@@ -117,31 +134,20 @@ object SpotCheckSmsParser {
             combinedForMatch.contains(kw, ignoreCase = true)
         }
         if (matched.isEmpty()) return null
+        if (!SpotCheckConfig.hasRequiredActionContext(combinedForMatch, matched)) return null
 
         // 将跨行折行的日期时间空白规整为单空格，方便正则稳定提取
         val collapsedText = trimmedBody.replace(Regex("""\s+"""), " ")
         val receivedZdt = Instant.ofEpochMilli(receivedAtMillis).atZone(zoneId)
         val receivedDate = receivedZdt.toLocalDate()
 
-        var (deadlineMillis, source) = extractDeadlineMillis(
+        val (deadlineMillis, source) = extractDeadlineMillis(
             text = collapsedText,
             receivedDate = receivedDate,
             receivedAtMillis = receivedAtMillis,
             fallbackDurationMinutes = cleanCfg.defaultDurationMinutes,
             zoneId = zoneId
         )
-
-        // 若是刚刚实时新收到的短信（如家人复制转发白天带旧时间戳的短信测试，或发送方模板日期滞后），
-        // 当提取出的绝对时间早于当前收到时间超过 2 分钟时，自动回退按短信内的相对时长（如“1小时内”）或默认时长起算！
-        if (isFreshArrival && deadlineMillis < receivedAtMillis - 2 * 60_000L) {
-            val relMins = extractRelativeDurationMinutes(collapsedText)?.coerceIn(5, 720)
-            deadlineMillis = if (relMins != null) {
-                receivedAtMillis + relMins * 60_000L
-            } else {
-                receivedAtMillis + cleanCfg.defaultDurationMinutes.coerceIn(10, 360) * 60_000L
-            }
-            source = if (relMins != null) DeadlineSource.RELATIVE_DURATION else DeadlineSource.FALLBACK_DEFAULT
-        }
 
         val normalizedForDedup = buildNormalizedText(collapsedText)
         val deadlineMinuteBucket = deadlineMillis / 60_000L

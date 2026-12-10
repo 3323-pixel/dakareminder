@@ -59,8 +59,7 @@ class SmsSpotCheckReceiver : BroadcastReceiver() {
                             rawBody = fullBodyBuilder.toString(),
                             sourceChannel = "短信广播",
                             isSimulatedTest = false,
-                            nowMillis = nowMillis,
-                            isFreshArrival = true
+                            nowMillis = nowMillis
                         )
                     }
                 }

@@ -1,9 +1,9 @@
 {
-  "version_name": "1.22",
-  "version_code": 23,
-  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.22-release.apk",
-  "sha256": "a1b5f831b58d8adf400be4ee12903171dadb46caa7e4219acbf150a3af743bca",
+  "version_name": "1.23",
+  "version_code": 24,
+  "apk_url": "https://remind.332310086.xyz/downloads/daka-v1.23-release.apk",
+  "sha256": "de8149503aff033ed5c26bc7769b05aad34913aa28b65bf8f693f0e2a105ba01",
   "size_bytes": 6422514,
-  "notes": "1. 修复「后台收到核查短信不自动弹窗、打开 App 才弹」：新增 setAlarmClock 0.45 秒系统豁免跳板 + 进程内琥珀色居中悬浮窗直弹（即使系统拦截后台启动 Activity 也能直接在屏幕中央弹出「打卡提醒 + 去打卡」）\n2. 新增全唤醒点自愈机制：日常打卡闹钟、系统任务、通知监听被解绑回调均自动恢复后台常驻与短信监听\n3. 设置页新增「自启动 + 后台弹出界面」一键直达按钮与防冻结指引",
+  "notes": "1. 新增标准 Android AppOps「仅在使用中允许」精准检测：识别因短信权限被设为“仅使用中允许”导致后台无法读短信、只有打开 App 才弹窗的情况，首页直接引导改为「始终允许」\n2. 新增 setAlarmClock 0.45 秒系统豁免跳板 + 进程内琥珀色居中悬浮窗直弹（绕过后台启动全屏 Activity 拦截）\n3. 日常打卡闹钟、系统任务、通知监听被解绑回调全链路后台自愈重连",
   "mandatory": false
 }

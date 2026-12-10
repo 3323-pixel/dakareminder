@@ -45,12 +45,13 @@ import kotlinx.coroutines.withContext
 fun SpotCheckSetupBanner(
     notificationListenerGranted: Boolean,
     smsPermissionGranted: Boolean,
+    smsForegroundOnly: Boolean = false,
     onRequestNotificationListener: () -> Unit,
     onRequestSmsPermission: () -> Unit,
     onOpenAppDetails: () -> Unit,
     onDismissSession: () -> Unit
 ) {
-    if (notificationListenerGranted && smsPermissionGranted) return
+    if (notificationListenerGranted && smsPermissionGranted && !smsForegroundOnly) return
 
     val isDark = isSystemInDarkTheme()
     val cardBg = if (isDark) Color(0xFF3B2106) else Color(0xFFFFFBEB)
@@ -117,7 +118,15 @@ fun SpotCheckSetupBanner(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706), contentColor = Color.White)
                 ) {
-                    Text("2. 授权「读取与接收短信」（支持前台双卡互发）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("2. 授权「读取与接收短信」（请选始终允许）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            } else if (smsForegroundOnly) {
+                Button(
+                    onClick = onOpenAppDetails,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706), contentColor = Color.White)
+                ) {
+                    Text("⚠️ 短信当前为「仅使用中允许」→ 点此改为「始终允许」", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -387,12 +396,25 @@ fun SpotCheckSettingsCard(
     onSimulateSpotCheck: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
+    var smsForegroundOnly by remember { mutableStateOf(SpotCheckManager.isSmsForegroundOnly(context)) }
     var newKeyword by remember { mutableStateOf("") }
     var showUniversalGuide by remember { mutableStateOf(false) }
     var showKeywordEditor by remember { mutableStateOf(false) }
 
-    val anyChannelReady = notificationListenerGranted || smsPermissionGranted
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                smsForegroundOnly = SpotCheckManager.isSmsForegroundOnly(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val smsBgReady = smsPermissionGranted && !smsForegroundOnly
+    val anyChannelReady = notificationListenerGranted || smsBgReady
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -430,7 +452,8 @@ fun SpotCheckSettingsCard(
                             Text(
                                 text = when {
                                     !config.enabled -> "已关闭"
-                                    notificationListenerGranted && smsPermissionGranted -> "三通道守护中"
+                                    notificationListenerGranted && smsBgReady -> "三通道守护中"
+                                    smsForegroundOnly -> "短信仅前台允许(需改始终允许)"
                                     anyChannelReady -> "单类通道已开"
                                     else -> "需开启监听权限"
                                 },
@@ -480,10 +503,20 @@ fun SpotCheckSettingsCard(
                 )
 
                 PermissionStatusRow(
-                    title = "通道2&3：短信广播 + 收件箱实时监听（停留在短信页双卡互发亦触发）",
-                    isReady = smsPermissionGranted,
+                    title = if (smsForegroundOnly) {
+                        "通道2&3：当前为「仅使用中允许」(后台不弹窗！点此改始终允许)"
+                    } else {
+                        "通道2&3：短信广播 + 收件箱后台监听（需设为始终允许）"
+                    },
+                    isReady = smsBgReady,
                     enabled = remindersEnabled,
-                    onClick = onRequestSmsPermission
+                    onClick = {
+                        if (smsForegroundOnly) {
+                            runCatching { context.startActivity(SpotCheckManager.createAppDetailsSettingsIntent(context)) }
+                        } else {
+                            onRequestSmsPermission()
+                        }
+                    }
                 )
 
                 // 全品牌通用防拦截检查清单（vivo / OPPO / 华为荣耀 / 小米 / 三星通用）

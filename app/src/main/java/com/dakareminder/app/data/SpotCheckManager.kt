@@ -2,12 +2,15 @@ package com.dakareminder.app.data
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
@@ -164,6 +167,32 @@ object SpotCheckManager {
 
     fun isSmsPermissionGranted(context: Context): Boolean {
         return isReceiveSmsGranted(context) && isReadSmsGranted(context)
+    }
+
+    /**
+     * 使用标准 Android AppOpsManager 检测短信权限是否被系统设为了「仅在使用中允许」(MODE_FOREGROUND)。
+     * 若为 MODE_FOREGROUND，应用在后台时系统会拦截短信广播与收件箱读取，导致“只有打开 App 才弹窗”！
+     */
+    fun isSmsForegroundOnly(context: Context): Boolean {
+        if (!isSmsPermissionGranted(context)) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            val appOps = context.getSystemService(AppOpsManager::class.java) ?: return false
+            val uid = Process.myUid()
+            val pkg = context.packageName
+            val readMode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_READ_SMS, uid, pkg)
+            val recvMode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_RECEIVE_SMS, uid, pkg)
+            readMode == AppOpsManager.MODE_FOREGROUND || recvMode == AppOpsManager.MODE_FOREGROUND
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * 后台也能真正读取与接收短信（「始终允许」，排除「仅在使用中允许」）
+     */
+    fun isSmsAlwaysAllowedInBackground(context: Context): Boolean {
+        return isSmsPermissionGranted(context) && !isSmsForegroundOnly(context)
     }
 
     /**

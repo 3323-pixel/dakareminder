@@ -170,22 +170,33 @@ class MainActivity : ComponentActivity() {
                 var spotCheckLaunchCtx by remember { mutableStateOf(SignPlatformLaunchTracker.lastSpotCheckLaunch) }
                 var spotCheckListenerGranted by remember { mutableStateOf(SpotCheckManager.isNotificationListenerEnabled(context)) }
                 var spotCheckSmsGranted by remember { mutableStateOf(SpotCheckManager.isSmsPermissionGranted(context)) }
+                var spotCheckSmsForegroundOnly by remember { mutableStateOf(SpotCheckManager.isSmsForegroundOnly(context)) }
                 var spotSetupBannerDismissed by remember { mutableStateOf(false) }
 
                 val smsPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { _ ->
                     spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
+                    spotCheckSmsForegroundOnly = SpotCheckManager.isSmsForegroundOnly(context)
                     if (spotCheckSmsGranted) {
                         SmsInboxObserver.ensureRegistered(context)
                         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             SpotCheckManager.scanRecentInboxSms(context, "授权后收件箱扫描")
                         }
-                        android.widget.Toast.makeText(
-                            context,
-                            "短信广播与收件箱监听已授权（请确认未选择空白通行证）",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
+                        if (spotCheckSmsForegroundOnly) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "⚠️ 当前短信权限为「仅在使用中允许」，后台无法自动弹窗！请在权限页改为「始终允许」",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                            openPermissionSettings(SpotCheckManager.createAppDetailsSettingsIntent(context))
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                "短信后台监听已设为始终允许！",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } else {
                         android.widget.Toast.makeText(
                             context,
@@ -274,6 +285,7 @@ class MainActivity : ComponentActivity() {
                             spotCheckLaunchCtx = SignPlatformLaunchTracker.lastSpotCheckLaunch
                             spotCheckListenerGranted = SpotCheckManager.isNotificationListenerEnabled(context)
                             spotCheckSmsGranted = SpotCheckManager.isSmsPermissionGranted(context)
+                            spotCheckSmsForegroundOnly = SpotCheckManager.isSmsForegroundOnly(context)
                             viewModel.refreshOnResume()
                         }
                     }
@@ -1050,6 +1062,7 @@ class MainActivity : ComponentActivity() {
                                     SpotCheckSetupBanner(
                                         notificationListenerGranted = spotCheckListenerGranted,
                                         smsPermissionGranted = spotCheckSmsGranted,
+                                        smsForegroundOnly = spotCheckSmsForegroundOnly,
                                         onRequestNotificationListener = {
                                             openPermissionSettings(SpotCheckManager.createNotificationListenerSettingsIntent(context))
                                         },

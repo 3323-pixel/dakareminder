@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？ — 打卡提醒官网</title>
   <meta name="keywords" content="社矫打卡,社矫,社区矫正打卡提醒,社矫打卡提醒软件,社矫防漏闹钟,社区矫正每天签到怕忘记,缓刑打卡,在矫通提醒,矫务通提醒" />
-  <meta name="description" content="全国各省社区矫正（社矫）打卡平台不统一，怎样防止每日人脸/定位签到漏打？本文整理 Android 与 iOS 双端社矫打卡防漏全流程，并介绍纯本地开源防漏工具「打卡提醒」如何适配全国各地社矫 App、小程序与网页平台。" />
+  <meta name="description" content="全国各省社区矫正（社矫）打卡平台不统一，还有不定时 1068 信息化核查短信抽查，怎样防止漏打？本文整理安卓端社矫打卡与突击短信抽查防漏全流程，并介绍纯本地开源工具「打卡提醒」如何适配全国各地社矫 App、小程序与网页平台。" />
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
   <meta name="applicable-device" content="pc,mobile" />
   <meta http-equiv="Cache-Control" content="no-transform" />
@@ -19,7 +19,7 @@
   <meta property="og:url" content="https://remind.332310086.xyz/guides/shejiao-daka.html" />
   <meta property="og:image" content="https://remind.332310086.xyz/icon.png" />
   <link rel="icon" type="image/png" href="../icon.png" />
-  <link rel="stylesheet" href="../styles.css?v=1.12.1" />
+  <link rel="stylesheet" href="../styles.css?v=1.24" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -34,7 +34,7 @@
       {
         "@type": "Article",
         "headline": "社矫打卡防漏指南：全国社区矫正定时签到提醒软件怎么选与设置？",
-        "description": "面向全国社区矫正（社矫）对象及家属，详细介绍如何应对不同省份打卡平台差异、国产安卓杀后台和苹果静音键问题，实现零漏打。",
+        "description": "面向全国社区矫正（社矫）对象及家属，详细介绍如何应对不同省份打卡平台差异、满 4 小时间隔规则、1068 随机短信抽查静音漏看与国产安卓杀后台问题，实现零漏打。",
         "datePublished": "2026-11-26",
         "dateModified": "2026-11-26",
         "inLanguage": "zh-CN",
@@ -54,7 +54,7 @@
             "name": "全国各省的社矫打卡平台不一样，打卡提醒软件都能适配吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "可以。「打卡提醒」不绑定单一平台：Android 版可直接选择手机已装的任意地方社矫 App、微信/支付宝或自定义网页链接；iOS 版支持常用应用、苹果快捷指令桥接任意本地 App、网页链接以及“仅提醒不跳转”模式。"
+              "text": "可以。「打卡提醒」不绑定单一平台：支持全机扫描直接勾选任意地方社矫 App、微信/支付宝、填写自定义网页链接以及“仅提醒不跳转”模式。"
             }
           },
           {
@@ -62,15 +62,15 @@
             "name": "国产安卓手机容易杀后台，社矫打卡闹钟怎么确保准时响？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "「打卡提醒」内置 5 项防漏权限自检清单（通知权限、精确闹钟、全屏锁屏提醒、悬浮窗兜底、关闭电池优化）与可选后台增强保活，打开设置页即可逐项核对，缺项会高亮红字一键直达开启。"
+              "text": "「打卡提醒」内置 5 项防漏权限自检清单（通知权限、精确闹钟、全屏锁屏提醒、悬浮窗始终允许、关闭电池优化与自启动）与后台常驻守护，打开设置页即可逐项核对，缺项会高亮红字一键直达开启。"
             }
           },
           {
             "@type": "Question",
-            "name": "苹果 iPhone 开了静音键，社矫打卡提醒还能响铃吗？",
+            "name": "手机开了静音，收到 1068 社矫信息化核查短信（限时 1 小时签到）还能响铃提醒吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "在 iOS 26 及以上系统，「打卡提醒」原生接入了苹果官方 AlarmKit 系统级闹钟，可在锁屏和静音/勿扰状态下稳定响铃；旧版 iOS 也可通过后台静音保活与 90 秒通知接力配合提醒。"
+              "text": "可以。「打卡提醒」v1.24 支持三通道实时捕获 1068 抽查短信，直接通过独立闹钟声道突破手机静音强制响铃，并跨后台弹出琥珀暖橙色低调卡片（只显示“打卡提醒”与“去打卡”，零敏感词），未确认前每 5 分钟（最后 15 分钟每 3 分钟）高频追呼。"
             }
           }
         ]
@@ -86,14 +86,14 @@
         <img src="../icon.png" alt="打卡提醒图标" class="brand-icon" />
         <div class="brand-text">
           <span class="brand-name">打卡提醒</span>
-          <span class="brand-tag">Android · iOS</span>
+          <span class="brand-tag">Android 专版 · v1.24</span>
         </div>
       </a>
       <nav class="nav-links" aria-label="主导航">
         <a href="../index.html">官网首页</a>
         <a href="huanxing-daka.html">缓刑打卡指南</a>
-        <a href="../index.html#platforms">双端设置</a>
-        <a href="../index.html#get-app" class="nav-cta">下载应用</a>
+        <a href="../index.html#platforms">权限设置</a>
+        <a href="../index.html#get-app" class="nav-cta">下载安卓版</a>
       </nav>
     </div>
   </header>
@@ -128,48 +128,43 @@
             <thead>
               <tr>
                 <th>当地官方打卡方式</th>
-                <th>Android 配置</th>
-                <th>iOS 配置</th>
+                <th>「打卡提醒」Android 版推荐配置</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td>微信 / 支付宝小程序</td>
-                <td>直接选择「微信」或「支付宝」</td>
-                <td>直接选择「微信」或「支付宝」</td>
+                <td>直接勾选「微信」或「支付宝」，响铃弹窗点「去打卡」一键拉起</td>
               </tr>
               <tr>
                 <td>各省市独立社矫 App</td>
-                <td>全机扫描列表里直接勾选该 App</td>
-                <td>使用内置「苹果快捷指令」1 步桥接拉起</td>
+                <td>在全机已装应用扫描列表里直接勾选当地专属 App</td>
               </tr>
               <tr>
                 <td>浏览器 H5 / 网页签到</td>
-                <td>填入自定义 HTTPS 打卡网址</td>
-                <td>填入自定义 HTTPS 打卡网址</td>
+                <td>填入自定义 HTTPS 打卡网址一键直达</td>
               </tr>
               <tr>
                 <td>两部手机 / 专用监管机</td>
-                <td>开启「仅提醒，不自动跳转」模式</td>
-                <td>开启「仅提醒，不自动跳转」模式</td>
+                <td>开启「仅提醒，不自动跳转」模式，兼顾提醒与确认闭环</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h2>二、Android 与 iOS 必做的防漏核验清单</h2>
+        <h2>二、安卓手机必做的防漏与短信抽查配置清单</h2>
         <div class="guide-steps">
           <div class="guide-step">
-            <h3>Android 手机（华为/小米/OPPO/vivo 等）</h3>
-            <p>安装「打卡提醒」后，进入首页或<strong>设置</strong>顶部的守护总览卡，确认 5 项权限全部变为绿色「已就绪」：<strong>通知权限、精确闹钟、全屏锁屏提醒、悬浮窗兜底、关闭电池优化</strong>。若手机容易清后台，可额外打开「后台增强（常驻保活）」，并在系统设置里放行自启动与锁屏显示。</p>
+            <h3>1. 基础 5 项防漏权限配至全绿（华为/荣耀/vivo/OPPO/小米通用）</h3>
+            <p>安装「打卡提醒」后，进入首页或<strong>设置</strong>顶部的守护总览卡，确认 5 项权限全部变为绿色「已就绪」：<strong>通知权限、精确闹钟、全屏锁屏提醒、悬浮窗（务必选始终允许）、关闭电池优化并开启自启动</strong>。</p>
           </div>
           <div class="guide-step">
-            <h3>Apple iPhone（iOS 16+ / 推荐 iOS 26+）</h3>
-            <p>iOS 26 及以上机型授权「系统闹钟（AlarmKit）」后，到点直接由系统闹钟在锁屏响铃，可突破静音拨片与专注模式；同时建议开启通知声音、锁屏显示与后台 App 刷新，平时不要手动上滑划掉本应用。</p>
+            <h3>2. 开启 1068 突击信息化核查短信强提醒</h3>
+            <p>在设置中开启「短信抽查提醒」并授权<strong>通知使用权</strong>与<strong>读取短信权限</strong>。收到限时核查短信瞬间即可破除静音强制响铃，跨后台弹出<strong>琥珀暖橙色低调卡片（仅显示“打卡提醒 / 去打卡”零敏感词）</strong>，自动抠出截止时间并每 5 分钟（最后 15 分钟每 3 分钟）高频追呼。</p>
           </div>
           <div class="guide-step">
-            <h3>每月集中教育、公益活动与面报提醒</h3>
-            <p>除了每日早/中/晚固定社矫打卡时段，还可以在「设置 → 特殊日程」的月历中录入下个月的司法所现场报到、思想汇报提交或集中学习日期，支持提前提醒与按周重复，首页自动展示未来 7 天即将到来的日程。</p>
+            <h3>3. 满 4 小时间隔极限预警与月度报到日程</h3>
+            <p>若当地规定“每日 3 次且每次间隔满 4 小时”，应用会自动倒推每次最晚极限截止时刻并提前冲刺提醒；同时可在「特殊日程」月历中录入司法所现场报到、集中学习或思想汇报日期，首页自动提前 7 天预告。</p>
           </div>
         </div>
 
@@ -180,12 +175,13 @@
 
         <div class="guide-cta-box">
           <div>
-            <h3>立即免费获取「打卡提醒」v1.24</h3>
-            <p>纯本地零云端上传 · 锁屏中性无敏感词 · Android 正式版仅 6.1 MB（支持早中晚+4小时间隔、突击核查短信强提醒与在线更新）</p>
+            <h3>立即免费获取「打卡提醒」Android 正式版 v1.24</h3>
+            <p>纯本地零云端上传 · 锁屏中性无敏感词 · 正式签名版仅 6.1 MB（支持 1068 突击核查短信破静音、暖橙隐私弹窗、满 4 小时间隔极限倒推与在线更新）</p>
+            <p>开源仓库：<a href="https://github.com/3323-pixel/dakareminder" target="_blank" rel="noopener">GitHub (github.com/3323-pixel/dakareminder)</a> · <a href="https://gitee.com/hxcg3323/dakareminder" target="_blank" rel="noopener">Gitee (gitee.com/hxcg3323/dakareminder)</a></p>
           </div>
           <div class="guide-cta-actions">
             <a href="../downloads/daka-v1.24-release.apk" download="daka-v1.24-release.apk" class="btn btn-primary">下载 Android 正式版 (6.1 MB)</a>
-            <a href="../index.html#get-app" class="btn btn-outline">扫码下载 / iOS 版</a>
+            <a href="../index.html#get-app" class="btn btn-outline">手机扫码下载 / 开源仓库</a>
           </div>
         </div>
 

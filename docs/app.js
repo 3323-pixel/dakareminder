@@ -42,28 +42,7 @@
   const jumpDone = document.getElementById("mockJumpDone");
   if (jumpDone) jumpDone.addEventListener("click", () => switchDemo("done"));
 
-  // 3. Android / iOS Platform Tabs
-  const platformBtns = document.querySelectorAll(".platform-btn");
-  const platformPanels = {
-    android: document.getElementById("platform-android"),
-    ios: document.getElementById("platform-ios"),
-  };
-
-  platformBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.platform;
-      platformBtns.forEach((b) => {
-        const active = b.dataset.platform === target;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", String(active));
-      });
-      Object.entries(platformPanels).forEach(([k, el]) => {
-        if (el) el.classList.toggle("hidden", k !== target);
-      });
-    });
-  });
-
-  // 4. APK QR Channel Switcher (Live HTTPS / Gitee)
+  // 3. APK QR Channel Switcher (Live HTTPS / Gitee)
   const qrRoutes = {
     live: {
       src: "qr-live.png?v=1.24",

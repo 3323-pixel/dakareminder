@@ -4,10 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>技术支持与使用帮助 — 打卡提醒（Daka Reminder）</title>
-  <meta name="description" content="「打卡提醒」iOS & Android 官方技术支持、权限配置说明、常见问题解答与问题反馈渠道。" />
+  <meta name="description" content="「打卡提醒」Android 正式版官方技术支持、国产安卓权限与突击短信抽查配置说明、开源仓库地址与问题反馈渠道。" />
   <link rel="canonical" href="https://remind.332310086.xyz/support.html" />
   <link rel="icon" type="image/png" href="icon.png" />
-  <link rel="stylesheet" href="styles.css?v=1.12.1" />
+  <link rel="stylesheet" href="styles.css?v=1.24" />
 </head>
 <body>
   <header class="site-header">
@@ -16,7 +16,7 @@
         <img src="icon.png" alt="打卡提醒图标" class="brand-icon" />
         <div class="brand-text">
           <span class="brand-name">打卡提醒</span>
-          <span class="brand-tag">Android · iOS</span>
+          <span class="brand-tag">Android 专版 · v1.24</span>
         </div>
       </a>
       <nav class="nav-links" aria-label="主导航">
@@ -31,14 +31,14 @@
       <article class="guide-article">
         <span class="eyebrow">TECHNICAL SUPPORT</span>
         <h1>「打卡提醒」技术支持与使用帮助</h1>
-        <p class="guide-lead">感谢使用「打卡提醒」（Android &amp; iOS 纯本地防漏定时提醒工具）。如果您在权限设置、定时响铃或版本使用中遇到任何问题，可参考下方说明或直接联系我们。</p>
+        <p class="guide-lead">感谢使用「打卡提醒」（Android 纯本地开源防漏定时与短信抽查提醒工具）。如果您在国产系统权限设置、突击短信破静音响铃或版本升级中遇到任何问题，可参考下方说明或通过开源仓库反馈。</p>
 
-        <h2>一、iOS 推荐配置步骤</h2>
+        <h2>一、Android 推荐配置步骤</h2>
         <ol class="guide-list">
-          <li>首次打开应用，允许 <strong>通知权限</strong>（确保开启“锁屏显示”与“通知声音”）。</li>
-          <li>在 iOS 26 及以上系统中，允许 <strong>系统闹钟（AlarmKit）</strong> 权限，即可在锁屏与静音模式下稳定响铃。</li>
-          <li>在 <strong>设置 → 每日打卡时段</strong> 中配置您每天需要提醒的时间段（最多 5 个时段）。</li>
-          <li>如需在响铃后快速跳转外部常用应用或网页，可在设置里选择对应平台或使用“仅提醒，不自动跳转”模式。</li>
+          <li>首次打开应用，按顶部体检清单依次开启 <strong>通知权限、精确闹钟、全屏锁屏提醒、悬浮窗（务必选始终允许）</strong>，并将电池优化设为<strong>不受限制 / 允许自启动</strong>。</li>
+          <li>在 <strong>设置 → 每日打卡规则</strong> 中按当地要求配置固定时段（1–5 个）或“早中晚 + 满 4 小时间隔 / 全天按次”（应用会自动倒推每次最晚极限截止点并开启冲刺提醒）。</li>
+          <li>如需防范随机下发的 <strong>1068 突击信息化核查短信</strong>，在设置中开启「短信抽查提醒」并授权<strong>通知使用权</strong>与<strong>读取短信权限</strong>，即可在手机静音状态下强制响铃并弹出暖橙色低调提醒卡片。</li>
+          <li>如需在响铃后一键跳转官方签到软件，可在全机已装应用列表中直接勾选对应 App/微信/支付宝，或选择“仅提醒，不自动跳转”模式。</li>
         </ol>
 
         <h2>二、常见问题排查</h2>
@@ -57,9 +57,10 @@
           </div>
         </div>
 
-        <h2>三、问题反馈与联系方式</h2>
+        <h2>三、开源仓库与问题反馈渠道</h2>
         <ul class="guide-list">
-          <li><strong>在线问题反馈（推荐）</strong>：<a href="https://gitee.com/hxcg3323/dakareminder/issues" target="_blank" rel="noopener">Gitee Issues 问题追踪</a></li>
+          <li><strong>GitHub 开源仓库</strong>：<a href="https://github.com/3323-pixel/dakareminder" target="_blank" rel="noopener">https://github.com/3323-pixel/dakareminder</a></li>
+          <li><strong>Gitee 国内开源仓库 &amp; 问题反馈</strong>：<a href="https://gitee.com/hxcg3323/dakareminder" target="_blank" rel="noopener">https://gitee.com/hxcg3323/dakareminder</a>（Issues：<a href="https://gitee.com/hxcg3323/dakareminder/issues" target="_blank" rel="noopener">提交问题反馈</a>）</li>
           <li><strong>官方网站</strong>：<a href="https://remind.332310086.xyz/">https://remind.332310086.xyz/</a></li>
           <li><strong>隐私政策</strong>：<a href="privacy.html">https://remind.332310086.xyz/privacy.html</a></li>
         </ul>

@@ -7,7 +7,7 @@
   <meta name="description" content="「打卡提醒」隐私政策：纯本地运行、无需账号、不收集个人身份信息、不上传打卡记录与日程数据。" />
   <link rel="canonical" href="https://remind.332310086.xyz/privacy.html" />
   <link rel="icon" type="image/png" href="icon.png" />
-  <link rel="stylesheet" href="styles.css?v=1.12.1" />
+  <link rel="stylesheet" href="styles.css?v=1.24" />
 </head>
 <body>
   <header class="site-header">
@@ -16,7 +16,7 @@
         <img src="icon.png" alt="打卡提醒图标" class="brand-icon" />
         <div class="brand-text">
           <span class="brand-name">打卡提醒</span>
-          <span class="brand-tag">Android · iOS</span>
+          <span class="brand-tag">Android 专版 · v1.24</span>
         </div>
       </a>
       <nav class="nav-links" aria-label="主导航">
@@ -31,30 +31,30 @@
       <article class="guide-article">
         <span class="eyebrow">PRIVACY POLICY</span>
         <h1>「打卡提醒」隐私政策</h1>
-        <p class="guide-lead">更新日期：2026 年 11 月 27 日 · 生效日期：2026 年 11 月 27 日</p>
+        <p class="guide-lead">更新日期：2026 年 12 月 17 日 · 生效日期：2026 年 11 月 27 日</p>
 
         <div class="guide-summary-box">
           <strong>核心隐私承诺</strong>
           <ul>
-            <li><strong>不收集个人信息</strong>：本应用无需注册登录，不采集姓名、手机号、位置信息、设备广告标识符（IDFA）或通讯录。</li>
-            <li><strong>纯本地数据存储</strong>：您设置的打卡时段、近 30 天本地确认记录、自定义日程与提醒铃声仅存储在您的手机本地，绝不上传至开发者服务器。</li>
-            <li><strong>零第三方广告与追踪 SDK</strong>：应用内未集成任何广告 SDK、行为分析或跨应用追踪代码。</li>
+            <li><strong>不收集个人信息</strong>：本应用无需注册登录，不采集姓名、手机号、位置信息、设备广告标识符（OAID）或通讯录。</li>
+            <li><strong>纯本地数据存储</strong>：您设置的打卡时段、突击抽查倒计时、近 30 天本地确认记录、自定义日程与提醒铃声仅存储在您的安卓手机本地，绝不上传至任何服务器。</li>
+            <li><strong>100% 开源可审计 &amp; 零广告 SDK</strong>：源码在 GitHub 与 Gitee 完全公开，应用内未集成任何广告 SDK、行为分析或跨应用追踪代码。</li>
           </ul>
         </div>
 
         <h2>一、我们如何使用系统权限</h2>
         <ul class="guide-list">
-          <li><strong>通知权限（Notifications）</strong>：用于按您设定的时间段发送本地提醒通知。</li>
-          <li><strong>系统闹钟权限（iOS 26+ AlarmKit / Android 精确闹钟）</strong>：用于在锁屏或静音状态下准时触发您设定的定时提醒，仅在本地调度，不向外传输任何数据。</li>
-          <li><strong>提醒事项权限（iOS 可选）</strong>：仅在您主动开启“同步系统提醒事项”开关时，将当日未完成提醒同步到苹果系统自带“提醒事项”，您可随时在设置中关闭。</li>
+          <li><strong>通知与全屏提醒权限</strong>：用于按您设定的时间段或突击核查截止时间发送中性本地提醒（仅显示“打卡提醒”与“去打卡”，不暴露敏感词）。</li>
+          <li><strong>精确闹钟与悬浮窗权限</strong>：用于在锁屏、后台或静音状态下准时触发定时提醒与居中提醒卡片，仅在本地调度，不向外传输任何数据。</li>
+          <li><strong>通知使用权与读取短信权限（可选）</strong>：仅在您主动开启“突击短信抽查提醒”功能时，在手机本地实时匹配信息化核查通知并提取截止时间；本应用<strong>绝不联网上传、存储或转发您的任何短信原文</strong>。</li>
           <li><strong>本地音频文件访问（可选）</strong>：仅在您主动点击“选择自定义铃声”时读取您选中的音频文件用于响铃播放。</li>
         </ul>
 
         <h2>二、联网行为说明</h2>
         <p>本应用核心功能完全离线运行。仅在以下由您明确主动触发的场景下产生网络请求：</p>
         <ul class="guide-list">
-          <li><strong>可选的家人/监护人提醒通知</strong>：仅当您在设置中主动开启该开关并自行填写第三方推送服务（Server酱）的 SendKey 时，在打卡时段结束前 15 分钟仍未本地确认的情况下，应用才会直接向您配置的接口地址发送一条纯文本提醒消息（不含任何定位或敏感信息）。该接口凭据仅保存在您的设备本地。</li>
-          <li><strong>Android 端可选在线检查更新</strong>：仅用于从官网获取最新版本号与校验信息，不携带任何用户身份或设备唯一标识。</li>
+          <li><strong>可选的家人/监护人提醒通知</strong>：仅当您在设置中主动开启该开关并自行填写第三方推送服务（Server酱）的 SendKey 时，在打卡时段结束或抽查截止前 15 分钟仍未本地确认的情况下，应用才会直接向您配置的接口地址发送一条纯文本提醒消息（不含任何定位或敏感信息）。该接口凭据仅保存在您的设备本地。</li>
+          <li><strong>可选的应用内在线检查更新</strong>：仅用于从官网获取最新版本号与 SHA-256 校验信息，不携带任何用户身份或设备唯一标识。</li>
         </ul>
 
         <h2>三、数据删除与控制权</h2>
@@ -63,8 +63,8 @@
         <h2>四、未成年人保护</h2>
         <p>本应用不收集任何年龄段用户的个人数据，也不包含社交、评论、内购或第三方广告内容。</p>
 
-        <h2>五、联系我们</h2>
-        <p>如您对本隐私政策或数据安全有任何疑问，请访问 <a href="support.html">技术支持页面</a> 或通过开源仓库反馈：<code>https://gitee.com/hxcg3323/dakareminder/issues</code>。</p>
+        <h2>五、开源审计与联系我们</h2>
+        <p>如您对本隐私政策或代码安全性有任何疑问，欢迎直接查阅开源源码仓库或提交反馈：<a href="https://github.com/3323-pixel/dakareminder" target="_blank" rel="noopener">GitHub (https://github.com/3323-pixel/dakareminder)</a> · <a href="https://gitee.com/hxcg3323/dakareminder" target="_blank" rel="noopener">Gitee (https://gitee.com/hxcg3323/dakareminder)</a>，或访问 <a href="support.html">技术支持页面</a>。</p>
       </article>
     </div>
   </main>

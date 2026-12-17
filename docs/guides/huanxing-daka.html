@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>缓刑打卡防漏指南：缓刑考验期每天定时打卡怕忘记怎么办？ — 打卡提醒官网</title>
   <meta name="keywords" content="缓刑打卡,缓刑,缓刑考验期打卡,缓刑每天打卡提醒软件,缓刑忘记打卡怎么预防,缓刑签到防漏闹钟,社区矫正打卡提醒" />
-  <meta name="description" content="缓刑考验期每天需要定时人脸/定位打卡与定期报到，怕睡过头或滑掉闹钟忘记打卡怎么办？本文总结缓刑打卡防漏实操方法，并提供免费纯本地防漏工具「打卡提醒」（Android 6.0 MB / iOS）下载与防漏配置指南。" />
+  <meta name="description" content="缓刑考验期每天需要定时人脸/定位打卡、间隔满4小时签到与应对突击核查短信，怕睡过头或滑掉闹钟忘记打卡怎么办？本文总结缓刑打卡防漏实操方法，并提供免费开源纯本地 Android 防漏工具「打卡提醒」（6.1 MB）下载与配置指南。" />
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
   <meta name="applicable-device" content="pc,mobile" />
   <meta http-equiv="Cache-Control" content="no-transform" />
@@ -15,11 +15,11 @@
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:site_name" content="打卡提醒" />
   <meta property="og:title" content="缓刑打卡防漏指南：缓刑考验期每天定时打卡怕忘记怎么办？" />
-  <meta property="og:description" content="免费纯本地、零隐私上传的缓刑/社矫定时打卡防漏方案与实用工具推荐（Android & iOS）。" />
+  <meta property="og:description" content="免费纯本地、零隐私上传的缓刑/社矫定时打卡与突击短信抽查防漏方案推荐（Android 开源版）。" />
   <meta property="og:url" content="https://remind.332310086.xyz/guides/huanxing-daka.html" />
   <meta property="og:image" content="https://remind.332310086.xyz/icon.png" />
   <link rel="icon" type="image/png" href="../icon.png" />
-  <link rel="stylesheet" href="../styles.css?v=1.12.1" />
+  <link rel="stylesheet" href="../styles.css?v=1.24" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -54,7 +54,7 @@
             "name": "缓刑考验期每天要打卡，怕忘记有什么好用的提醒软件？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "推荐使用纯本地、免费开源的「打卡提醒」App（支持 Android 与 iOS）。它在每个打卡时段准点响铃强提醒，引导你前往当地官方平台完成真实打卡，并在回到本应用完成 10 以内算术验证码确认后才停止重复提醒；若时段结束前 15 分钟仍未确认，还可通过微信通知家属兜底。"
+              "text": "推荐使用纯本地、免费开源的安卓版「打卡提醒」App（适配 Android 10+）。它在每个打卡时段准点响铃强提醒，支持早中晚满 4 小时间隔与最晚极限截止倒推，以及 1068 突击核查短信破除静音强提醒（暖橙色低调隐私弹窗）；完成真实打卡后回到本应用通过 10 以内算术验证码确认才停止追呼，还支持截止前 15 分钟微信通知家属兜底。"
             }
           },
           {
@@ -86,14 +86,14 @@
         <img src="../icon.png" alt="打卡提醒图标" class="brand-icon" />
         <div class="brand-text">
           <span class="brand-name">打卡提醒</span>
-          <span class="brand-tag">Android · iOS</span>
+          <span class="brand-tag">Android 专版 · v1.24</span>
         </div>
       </a>
       <nav class="nav-links" aria-label="主导航">
         <a href="../index.html">官网首页</a>
         <a href="shejiao-daka.html">社矫打卡指南</a>
-        <a href="../index.html#platforms">双端设置</a>
-        <a href="../index.html#get-app" class="nav-cta">下载应用</a>
+        <a href="../index.html#platforms">权限设置</a>
+        <a href="../index.html#get-app" class="nav-cta">下载安卓版</a>
       </nav>
     </div>
   </header>
@@ -126,19 +126,20 @@
         <ol class="guide-list">
           <li><strong>半梦半醒划掉早班闹钟</strong>：把 8:00 闹钟顺手滑掉继续睡，一觉醒来已错过早间签到窗口。</li>
           <li><strong>工作忙想着“忙完手头这 5 分钟就打”</strong>：手机通知一划走就彻底忘在脑后，等到晚上才想起来。</li>
-          <li><strong>手机开了静音/勿扰或国产系统杀后台</strong>：普通备忘录提醒在勿扰模式或锁屏状态下根本听不见声音。</li>
-          <li><strong>临时通知记混日期</strong>：除了每天固定早/晚打卡，还有每月一次的现场报到、公益活动或思想汇报，容易与日常打卡混淆。</li>
+          <li><strong>手机开了静音漏看随机抽查短信</strong>：开会或休息时手机静音，突然收到要求 1 小时内完成人脸签到的 1068 信息化核查短信却毫不知情。</li>
+          <li><strong>间隔未满早打或错过首卡最晚极限时间</strong>：要求每天打 3 次且每次间隔满 4 小时，一旦第一次拖过中午 12 点，当天就彻底来不及打满 3 次。</li>
+          <li><strong>临时通知记混日期</strong>：除了每天固定打卡，还有每月一次的现场报到、公益活动或思想汇报，容易与日常打卡混淆。</li>
         </ol>
 
         <h2>二、4 步搭建零漏打的「缓刑打卡提醒」防线</h2>
         <div class="guide-steps">
           <div class="guide-step">
-            <h3>第 1 步：把早/中/晚打卡窗口设为固定时段</h3>
-            <p>打开「打卡提醒」，在<strong>设置 → 每日打卡时段</strong>中按当地司法所规定的窗口设置 1～5 个时段（例如 07:30-09:00、12:00-13:30、18:00-20:00）。如果某天早醒已提前在官方平台打完卡，可随时点「提前确认」，到点便不会再响铃打扰。</p>
+            <h3>第 1 步：按当地规定选好时段或“满 4 小时间隔”规则</h3>
+            <p>打开「打卡提醒」，在<strong>设置 → 每日打卡规则</strong>中设置 1～5 个固定时段，或开启「早中晚 + 满 4 小时间隔 / 全天按次」模式：应用会自动推算下次解锁时间，并<strong>自动倒推每次最晚极限截止点（提前 30/15/5 分钟冲刺预警）</strong>。若早醒已提前打完，点一次「提前确认」即不再打扰。</p>
           </div>
           <div class="guide-step">
-            <h3>第 2 步：选好重复提醒间隔（默认 15 分钟，最低 1 分钟）</h3>
-            <p>只要你没有完成官方平台打卡并回本应用通过 <strong>10 以内算术验证码</strong> 确认，系统会按设定间隔（支持 1 分钟、5 分钟、15 分钟、30 分钟或自定义）反复强提醒，彻底治好“拖延忘记”。</p>
+            <h3>第 2 步：开启「突击短信抽查提醒」破除手机静音</h3>
+            <p>针对不定时下发的 1068 限时核查短信，开启短信抽查守护后，收到核查短信瞬间直接穿透静音强制响铃，并跨后台弹出<strong>琥珀暖橙色低调卡片</strong>（只显示“打卡提醒 / 去打卡”零敏感词），未确认前每 5 分钟（最后 15 分钟每 3 分钟）高频追呼。</p>
           </div>
           <div class="guide-step">
             <h3>第 3 步：绑定你当地的真实打卡平台</h3>
@@ -159,12 +160,13 @@
 
         <div class="guide-cta-box">
           <div>
-            <h3>立即免费获取「打卡提醒」v1.24</h3>
-            <p>Android 正式签名版仅 6.1 MB（内置在线更新，兼容满 4 小时间隔与突击核查短信强提醒）· iOS 26+ 支持系统级锁屏闹钟 · MIT 开源免费</p>
+            <h3>立即免费获取「打卡提醒」Android 正式版 v1.24</h3>
+            <p>正式签名版仅 6.1 MB（内置在线更新，支持 1068 突击短信抽查破静音、暖橙隐私弹窗与满 4 小时间隔极限预警）· MIT 100% 开源免费</p>
+            <p>开源仓库：<a href="https://github.com/3323-pixel/dakareminder" target="_blank" rel="noopener">GitHub (github.com/3323-pixel/dakareminder)</a> · <a href="https://gitee.com/hxcg3323/dakareminder" target="_blank" rel="noopener">Gitee (gitee.com/hxcg3323/dakareminder)</a></p>
           </div>
           <div class="guide-cta-actions">
             <a href="../downloads/daka-v1.24-release.apk" download="daka-v1.24-release.apk" class="btn btn-primary">下载 Android 正式版 (6.1 MB)</a>
-            <a href="../index.html#get-app" class="btn btn-outline">扫码下载 / iOS 版</a>
+            <a href="../index.html#get-app" class="btn btn-outline">手机扫码下载 / 开源仓库</a>
           </div>
         </div>
 

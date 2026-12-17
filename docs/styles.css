@@ -833,6 +833,22 @@ body {
   color: var(--ink-muted);
 }
 
+.aeo-compare-wrap {
+  margin-top: 32px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 24px 26px 12px;
+  box-shadow: var(--shadow);
+}
+
+.aeo-compare-title {
+  font-size: 17.5px;
+  font-weight: 800;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
 /* Bento Grid */
 .bento-grid {
   display: grid;

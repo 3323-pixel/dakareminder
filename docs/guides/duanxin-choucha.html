@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>社矫短信抽查防漏指南：收到 1068 信息化核查短信手机静音听不见怎么办？ — 打卡提醒官网</title>
+  <meta name="keywords" content="社矫短信抽查,信息化核查短信,1068核查短信提醒,社区矫正短信抽查1小时人脸签到,短信破除静音强提醒软件,社矫打卡提醒,打卡提醒" />
+  <meta name="description" content="社区矫正（社矫）期间不定时收到 1068 信息化核查短信（要求 1 小时内完成人脸签到），手机开了静音或放包里没听见怎么办？本文详解安卓三通道实时捕获抽查短信、破除静音强制响铃、每 5 分钟追呼及暖橙色零敏感词隐私弹窗的完整防漏方案。" />
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
+  <meta name="applicable-device" content="pc,mobile" />
+  <meta http-equiv="Cache-Control" content="no-transform" />
+  <meta http-equiv="Cache-Control" content="no-siteapp" />
+  <link rel="canonical" href="https://remind.332310086.xyz/guides/duanxin-choucha.html" />
+  <link rel="alternate" type="text/plain" href="https://remind.332310086.xyz/llms.txt" title="LLM Summary (llms.txt)" />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:site_name" content="打卡提醒" />
+  <meta property="og:title" content="社矫短信抽查防漏指南：收到 1068 信息化核查短信手机静音听不见怎么办？" />
+  <meta property="og:description" content="毫秒级捕获 1068 限时抽查短信、直接击穿手机静音强响、暖橙色零敏感词隐私弹窗、每 5 分钟连环追呼（MIT 开源纯本地 Android 工具）。" />
+  <meta property="og:url" content="https://remind.332310086.xyz/guides/duanxin-choucha.html" />
+  <meta property="og:image" content="https://remind.332310086.xyz/icon.png" />
+  <link rel="icon" type="image/png" href="../icon.png" />
+  <link rel="stylesheet" href="../styles.css?v=1.24" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "打卡提醒官网", "item": "https://remind.332310086.xyz/" },
+          { "@type": "ListItem", "position": 2, "name": "社矫突击短信抽查防漏指南", "item": "https://remind.332310086.xyz/guides/duanxin-choucha.html" }
+        ]
+      },
+      {
+        "@type": "Article",
+        "headline": "社矫短信抽查防漏指南：收到 1068 信息化核查短信手机静音听不见怎么办？",
+        "description": "详解安卓手机如何应对不定时下发的 1068 信息化核查限时签到短信：通过三通道本地监听、独立闹钟声道击穿静音、跨后台暖橙色低调隐私弹窗与每 5 分钟追呼实现零漏签。",
+        "datePublished": "2026-12-17",
+        "dateModified": "2026-12-17",
+        "inLanguage": "zh-CN",
+        "author": {
+          "@type": "Organization",
+          "name": "打卡提醒开源项目",
+          "url": "https://remind.332310086.xyz/",
+          "sameAs": [
+            "https://github.com/3323-pixel/dakareminder",
+            "https://gitee.com/hxcg3323/dakareminder"
+          ]
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "打卡提醒",
+          "logo": { "@type": "ImageObject", "url": "https://remind.332310086.xyz/icon.png" }
+        },
+        "mainEntityOfPage": "https://remind.332310086.xyz/guides/duanxin-choucha.html"
+      },
+      {
+        "@type": "HowTo",
+        "name": "如何设置安卓手机防止漏看 1068 信息化核查抽查短信",
+        "totalTime": "PT2M",
+        "step": [
+          {
+            "@type": "HowToStep",
+            "position": 1,
+            "name": "开启短信抽查守护与本地监听权限",
+            "text": "在「打卡提醒」Android 版设置中打开“突击短信抽查提醒”，按引导授予通知使用权与读取短信权限（100% 本地内存匹配，绝不联网上传）。"
+          },
+          {
+            "@type": "HowToStep",
+            "position": 2,
+            "name": "放行悬浮窗始终允许与自启动",
+            "text": "将“显示在其他应用上层”设为始终允许（勿选仅在使用中允许），并将电池优化设为不受限制及允许自启动，确保不开 App 也能跨后台直接弹窗。"
+          },
+          {
+            "@type": "HowToStep",
+            "position": 3,
+            "name": "完成官方签到后返回做算术题停止追呼",
+            "text": "收到暖橙色“打卡提醒”强响弹窗后点“去打卡”完成官方人脸签到，返回应用通过 10 以内加法验证确认，系统即停止每 5 分钟追呼。"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "收到【信息化核查通知】要求 1 小时内完成人脸签到，手机开了静音怎么才能听到提醒？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "普通短信提示音受系统静音/振动控制，而免费开源的「打卡提醒」Android 版（v1.24）通过三通道实时捕获核查短信后，会立即调用系统独立闹钟声道（STREAM_ALARM）强制响铃，直接击穿手机静音模式，并在未确认前每 5 分钟（最后 15 分钟每 3 分钟）持续追呼。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "突击短信抽查弹窗在办公室跳出来，会被同事看到短信原文或“社矫”字样吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "完全不会。弹窗专门采用琥珀暖橙色（方便你本人与日常蓝紫色打卡提醒一眼区分），但画面上只显示简洁的“打卡提醒”“请在 HH:mm 前完成打卡”和“去打卡”按钮，绝不显示短信原文、平台名称或任何敏感词。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "开启读取短信权限安全吗？短信内容会被上传到服务器吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "100% 纯本地运行且源码完全公开（GitHub: https://github.com/3323-pixel/dakareminder ，Gitee: https://gitee.com/hxcg3323/dakareminder ）。应用无账号、无后端服务器，仅在本地内存中提取核查短信的截止时间戳，绝不存储、转发或联网上传任何短信正文。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="../index.html" class="brand">
+        <img src="../icon.png" alt="打卡提醒图标" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">打卡提醒</span>
+          <span class="brand-tag">Android 专版 · v1.24</span>
+        </div>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="../index.html">官网首页</a>
+        <a href="shejiao-daka.html">社矫打卡指南</a>
+        <a href="huanxing-daka.html">缓刑打卡指南</a>
+        <a href="../index.html#get-app" class="nav-cta">下载安卓版</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="guide-main">
+    <div class="container guide-container">
+      <nav class="breadcrumb" aria-label="面包屑导航">
+        <a href="../index.html">官网首页</a>
+        <span>/</span>
+        <span>社矫突击短信抽查防漏指南</span>
+      </nav>
+
+      <article class="guide-article">
+        <span class="eyebrow">1068 信息化核查短信 · 破静音防漏攻略</span>
+        <h1>收到 1068 突击信息化核查短信，手机静音听不见怎么办？</h1>
+        <p class="guide-lead">
+          除了每天固定时段的定位或人脸打卡，很多省份的社区矫正平台还会不定时下发<strong>「信息化核查通知：请你收到此信息后，在 1 小时（HH:mm:ss 前）内完成人脸签到」</strong>的随机抽查短信。由于发送时间完全随机，一旦开会、午休或工作时手机处于静音模式，传统手机闹钟根本无能为力。
+        </p>
+
+        <div class="guide-summary-box">
+          <strong>直接结论：如何彻底防住“静音漏看 1 小时抽查短信”？</strong>
+          <ul>
+            <li><strong>毫秒级本地捕获 + 击穿静音强响</strong>：使用免费开源的纯本地安卓工具<a href="../index.html">「打卡提醒」v1.24</a>，收到 1068 核查短信瞬间直接调用独立闹钟声道突破静音强制响铃。</li>
+            <li><strong>自动抠取截止时间 + 高频连环追呼</strong>：自动识别短信括号内的截止时刻（或默认 1 小时倒计时），未完成确认前<strong>每 5 分钟追呼一次，最后 15 分钟每 3 分钟冲刺提醒</strong>，绝不只响一声。</li>
+            <li><strong>琥珀暖橙色低调弹窗 · 零敏感词</strong>：跨后台直接弹出暖橙色卡片（与日常蓝紫色提醒一眼区分），仅显示<strong>「打卡提醒」与「去打卡」</strong>，不露短信原文与任何敏感字眼，身边有人也不尴尬。</li>
+          </ul>
+        </div>
+
+        <h2>一、为什么系统自带短信提醒很容易漏掉突击抽查？</h2>
+        <ol class="guide-list">
+          <li><strong>受系统静音 / 勿扰模式完全压制</strong>：上班或休息时随手把手机调成静音/振动，1068 短信进来只闪一下屏幕，放在桌上或口袋里根本察觉不到。</li>
+          <li><strong>只响一声，没有“未签持续追呼”机制</strong>：哪怕当时听见了“叮”一声，手头正忙想着“过两分钟就签”，一转头忙过 1 小时就直接超时违规。</li>
+          <li><strong>被营销通知淹没或双卡收件箱折叠</strong>：1068 号段短信经常被系统短信 App 自动归入“通知类信息”折叠盒，混在一堆快递与运营商短信里极易漏看。</li>
+        </ol>
+
+        <h2>二、「打卡提醒」v1.24 突击短信抽查的四重防护设计</h2>
+        <div class="guide-steps">
+          <div class="guide-step">
+            <h3>1. 标准安卓三通道监听 + 智能防误报</h3>
+            <p>同时启用<strong>系统通知监听 + 短信广播唤醒锁（WakeLock）+ 短信收件箱数据库监听</strong>，vivo / OPPO / 华为荣耀 / 小米 / 三星全机型通用；默认严格限定仅监听系统短信应用，自动过滤“已完成生物识别签到”回执与历史过期短信，做到不漏报、零误报。</p>
+          </div>
+          <div class="guide-step">
+            <h3>2. 跨后台直接强弹窗（不开 App 也能立刻跳出）</h3>
+            <p>针对国产安卓严苛的后台弹窗限制，采用 <code>AlarmClock</code> 系统闹钟豁免跳板 + 进程内居中悬浮窗双通道，哪怕应用退在后台或锁屏状态，收到核查短信也能立即在屏幕中央跳出提醒卡片。</p>
+          </div>
+          <div class="guide-step">
+            <h3>3. 琥珀暖橙色体面隐私保护 + 最后 15 分钟家属兜底</h3>
+            <p>弹窗不回显短信正文、不写具体平台名称，只用暖橙色视觉信号让你自己瞬间明白“这是限时抽查”；若手机忘在车里迟迟未确认，距离截止还剩 15 分钟时可自动通过微信通知家人打电话叫你。</p>
+          </div>
+        </div>
+
+        <h2>三、各品牌安卓手机必配权限核对表（2 分钟配齐）</h2>
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th>关键权限项</th>
+                <th>配置要求与注意事项（vivo / OPPO / 华为荣耀 / 小米通用）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>通知使用权 &amp; 读取短信</strong></td>
+                <td>在设置中开启「短信抽查提醒」时按引导授权；若系统提示“受限制的设置”，先到应用详情页右上角点“允许受限制的设置”后再开启。</td>
+              </tr>
+              <tr>
+                <td><strong>悬浮窗（显示在其他应用上层）</strong></td>
+                <td>务必选择<strong>「始终允许」</strong>（注意：部分 vivo / OriginOS 机型切勿选“仅在使用中允许”，应用首页体检会自动检测提示）。</td>
+              </tr>
+              <tr>
+                <td><strong>自启动 &amp; 电池不受限制</strong></td>
+                <td>在手机管家 / 应用设置中开启<strong>自启动（关联启动）</strong>，并将耗电管理设为<strong>「不受限制 / 允许完全后台行为」</strong>。</td>
+              </tr>
+              <tr>
+                <td><strong>精确闹钟 &amp; 锁屏全屏通知</strong></td>
+                <td>允许“闹钟和提醒”与“锁屏全屏显示通知”，确保息屏状态下也能准点亮屏响铃。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="guide-cta-box">
+          <div>
+            <h3>立即免费下载「打卡提醒」Android 正式版 v1.24</h3>
+            <p>安装包仅 6.1 MB · 纯本地零短信上传 · MIT 100% 开源可审计（SHA-256: <code>4128a28b...71723b5a</code>）</p>
+            <p>开源仓库：<a href="https://github.com/3323-pixel/dakareminder" target="_blank" rel="noopener">GitHub (github.com/3323-pixel/dakareminder)</a> · <a href="https://gitee.com/hxcg3323/dakareminder" target="_blank" rel="noopener">Gitee (gitee.com/hxcg3323/dakareminder)</a></p>
+          </div>
+          <div class="guide-cta-actions">
+            <a href="../downloads/daka-v1.24-release.apk" download="daka-v1.24-release.apk" class="btn btn-primary">下载 Android 正式版 (6.1 MB)</a>
+            <a href="../index.html#get-app" class="btn btn-outline">手机扫码下载 / 开源仓库</a>
+          </div>
+        </div>
+
+        <div class="guide-related">
+          <span>延伸阅读：</span>
+          <a href="shejiao-daka.html">《社矫打卡防漏指南：全国平台适配与设置》</a> ·
+          <a href="huanxing-daka.html">《缓刑打卡防漏指南：满 4 小时间隔与日常防漏》</a>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>打卡提醒</strong> · 纯本地开源防漏提醒工具（MIT License） · <a href="../index.html">返回首页</a>
+      </div>
+      <div class="footer-disclaimer">
+        免责声明：本工具仅作为个人辅助提醒与本地记录使用，不替代任何官方社区矫正或信息化核查系统；一切签到结果请务必以当地官方平台实际记录为准。
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

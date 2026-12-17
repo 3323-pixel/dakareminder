@@ -1,4 +1,7 @@
-# 打卡提醒官网爬虫策略（欢迎中国境内搜索引擎及主流 AI 检索抓取）
+# 打卡提醒官网爬虫与 AI 答案引擎（AEO / GEO）抓取策略
+# AI 检索摘要入口：https://remind.332310086.xyz/llms.txt
+# AI 完整知识库入口：https://remind.332310086.xyz/llms-full.txt
+
 User-agent: Baiduspider
 Allow: /
 
@@ -26,16 +29,49 @@ Allow: /
 User-agent: Googlebot
 Allow: /
 
+User-agent: Google-Extended
+Allow: /
+
+User-agent: GoogleOther
+Allow: /
+
 User-agent: GPTBot
 Allow: /
 
 User-agent: OAI-SearchBot
 Allow: /
 
+User-agent: ChatGPT-User
+Allow: /
+
 User-agent: PerplexityBot
 Allow: /
 
+User-agent: Perplexity-User
+Allow: /
+
 User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: DeepSeekBot
+Allow: /
+
+User-agent: MoonshotBot
+Allow: /
+
+User-agent: DoubaoBot
+Allow: /
+
+User-agent: DuckAssistBot
+Allow: /
+
+User-agent: YouBot
 Allow: /
 
 User-agent: Applebot
